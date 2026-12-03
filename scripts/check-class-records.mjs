@@ -32,7 +32,7 @@ export async function checkFinalRecords({ db, room, teacher, students, asUser, s
       submittedAt: Date.now(), submissionMethod: number === 1 ? 'student' : 'draft', reflection: { good: number === 1 ? '환율, "관찰"' : '=초안' },
       roundNotes: { 4: '마지막 메모' }, roundReflections: { 4: { selected: 1, open: '근거 ' + number } },
       roundLogs: [{ round: 4, totalAsset: 124000000, investedPrincipal: 124000000, nominalReturnRate: 0, realReturnRate: -1.2, portfolioSnapshot: [{ name: '채권', type: '채권', shares: 3, price: 100, value: 300, ratio: 0.01 }] }],
-      tradeLogs: [{ id: 'sample', round: 2, type: '예금', detail: '500만 원', actorStudentNumber: 2, actorName: '주문 학생' }],
+      tradeLogs: [{ id: 'income', round: 4, type: '월급', detail: '분기 소득' }, { timestamp: '2026-12-03T01:20:30Z', id: 'sample', round: 2, type: '예금', detail: '500만 원', actorStudentNumber: 2, actorName: '주문 학생' }],
     })),
     results: [{ round: 4, priceIndex: 1.01, events: [] }], prompts: { 4: { objective: { question: '이유?', options: ['금리', '환율'] } } },
   });
@@ -45,6 +45,9 @@ export async function checkFinalRecords({ db, room, teacher, students, asUser, s
   assert.equal(rows.filter(([kind]) => kind === '개인 기록').length, 8);
   assert(rows.some((r) => r.includes('미제출 · 저장된 초안')));
   for (const n of [1, 2]) assert(rows.some((r) => r.includes('환율') && r.includes('근거 ' + n)));
+  assert.deepEqual(rows.find(([kind]) => kind === '마감').slice(-2), [0, 1]);
+  assert(rows.some((r) => r[0] === '계좌 정산' && r.includes('월급')));
+  assert(rows.some((r) => r[0] === '거래' && r.at(-1) === '2026-12-03 10:20:30'));
   const csv = encodeArchiveCsv(rows);
   assert(csv.startsWith('\ufeff'));
   assert(csv.includes('"환율, ""관찰"""'));

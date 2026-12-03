@@ -31,7 +31,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { CityAssetArt, CityLessonPath } from './MarketCity.jsx';
 import { useMarketProjection } from './lib/useMarketProjection.js';
-import { parseWonAmount, studentMarketNotice } from './lib/studentMarket.js';
+import { isStudentOrder, parseWonAmount, studentMarketNotice } from './lib/studentMarket.js';
 import { buildArchiveRows, encodeArchiveCsv } from './lib/classroomArchive.js';
 import { summarizeMarketTrades } from './lib/marketDisplay.js';
 import {
@@ -5702,7 +5702,7 @@ function FinalReport({
                     <p>{selectedRoundReflectionText || '이 라운드에는 체크포인트 답변이 없습니다.'}</p>
                   </article>
                   <article>
-                    <strong>라운드 거래 기록</strong>
+                    <strong>분기 계좌 기록 · 학생 주문 {selectedRoundTrades.filter(isStudentOrder).length}건</strong>
                     {selectedRoundTrades.length ? (
                       <ul>
                         {selectedRoundTrades.map((log) => (
@@ -5710,7 +5710,7 @@ function FinalReport({
                         ))}
                       </ul>
                     ) : (
-                      <p>이 라운드에 기록된 거래가 없습니다.</p>
+                      <p>이 분기에는 계좌 기록이 없습니다.</p>
                     )}
                   </article>
                   <article>
@@ -7964,7 +7964,7 @@ function StudentView({
   const depositRate = roundDepositRate ?? getDepositRate(baseRate);
   const validDepositAmount = parseWonAmount(depositAmount);
   const notice = studentMarketNotice({ round, phase, gameStarted, gameFinished, isPaused, events: [...currentRoundEvents, ...corporateRiskEvents] });
-  const recentOrders = tradeLogs.filter((log) => ['매수', '매도', '예금', '예금 해지'].includes(log.type)).slice(0, 5);
+  const recentOrders = tradeLogs.filter(isStudentOrder).slice(0, 5);
   const nextInterest = deposit * (depositRate / 100 / 4);
   const canTradeStocks = gameStarted && phase === 'open' && !gameFinished && !isPaused;
   const canMoveDeposit = gameStarted && !gameFinished && !isPaused && phase !== 'closing';

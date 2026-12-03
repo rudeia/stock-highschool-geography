@@ -15,3 +15,7 @@ export function studentMarketNotice({ round, phase, gameStarted, gameFinished, i
   if (phase === 'open') return { title: `${round}분기 거래 중`, detail: latest ? `공개 뉴스 · ${latest.title}` : '공개 뉴스가 없습니다. 현재 가격과 경제 지표를 보고 거래할 수 있습니다.' };
   return { title: `${round}분기 개장 전`, detail: latest ? `공개 뉴스 · ${latest.title}` : '장이 열리면 시장·주문에서 거래할 수 있습니다.' };
 }
+
+export function isStudentOrder(log) {
+  return ['매수', '매도', '예금', '예금 해지'].includes(log.type);
+}
