@@ -267,3 +267,29 @@ body:has(.market-city-shell, .city-display) { min-width: 0; }
   .city-student .final-round-editor { padding: .55rem; }
   .city-student .final-round-editor .round-note-history { padding: .65rem; }
 }
+
+@media screen and (prefers-color-scheme: dark) {
+  .city-student .city-ticket,
+  .city-search input {
+    background: var(--city-card);
+    color: var(--city-ink);
+  }
+  .city-ticket :is(.ticket-head h2, label, .city-order-total dt, .city-order-total dd, .city-order-guide summary) {
+    color: var(--city-ink);
+  }
+  .city-ticket .ticket-head small, .city-search input::placeholder { color: var(--city-subtle); }
+  .city-student :is(.round-note-history, .reflection-prompt, .reflection-timeline, .student-tabbar) {
+    --text: #edf3ff;
+    --text-muted: #bfcee1;
+    --border: #425471;
+    --surface: #1b293f;
+    --surface-subtle: #152035;
+    --accent: #9fb9ff;
+    color: var(--text);
+    background: var(--surface-subtle);
+  }
+  .city-student .round-note-save-status.saved { color: #86efac; }
+  .city-student .round-note-save-status.error, .city-ticket .amount-error { color: #ffb2ba; }
+  .city-student .round-note-history .note-item-head small { color: #f8cc8c; }
+  .city-student .reflection-open-input::placeholder { color: #bfcee1; }
+}
