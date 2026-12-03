@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ChartNoAxesCombined, ClipboardList, Flag, Maximize, Megaphone, Monitor, Send, Trophy } from 'lucide-react';
 import cityImage from './assets/market-city-illustration.webp';
+import { QRCodeSVG } from 'qrcode.react';
+import { getJoinUrl } from './lib/classroomDisplay.js';
 import { channelName } from './lib/useMarketProjection.js';
 
 const won = (value) => Math.round(value).toLocaleString('ko-KR') + '원';
@@ -80,7 +82,7 @@ function CityMarketMap({ assets }) {
 
 function PublicRankings({ rows, teamMode }) {
   return <section className="city-panel"><h2><Trophy size={22} aria-hidden="true" />{teamMode ? '모둠 순위' : '학생 순위'}</h2><p className="city-muted">투자수익률 기준</p>
-    {rows.length ? <ol className="city-ranks">{rows.map(({ label, rate }) => <li key={label}><span>{label}</span><PriceChange value={rate} /></li>)}</ol> : <p className="city-muted">표시할 투자 결과가 없습니다.</p>}
+    {rows.length ? <ol className="city-ranks">{rows.map(({ label, rate, rank }, index) => <li key={label} data-rank={rank ?? index + 1}><span>{label}</span><PriceChange value={rate} /></li>)}</ol> : <p className="city-muted">표시할 투자 결과가 없습니다.</p>}
   </section>;
 }
 
@@ -102,32 +104,39 @@ function MarketActivity({ assets, trades, round, showTrades }) {
   </div>;
 }
 
-export function MarketDisplay({ snapshot, waiting }) {
+export function MarketDisplay({ snapshot, waiting, disconnectHref }) {
   const [fullscreenError, setFullscreenError] = useState(false);
   function toggleFullscreen() {
     const operation = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
     operation.catch(() => setFullscreenError(true));
   }
+  const joining = snapshot?.status === '입장 대기';
   return (
     <main className="city-display">
       <header className="city-display-header"><div className="city-display-brand"><Monitor size={24} aria-hidden="true" /><span>마켓 시티</span><strong>공용 시장</strong></div>
-        {document.fullscreenEnabled && <button className="command secondary" type="button" onClick={toggleFullscreen}><Maximize size={17} aria-hidden="true" />전체 화면 전환</button>}
+        <div className="display-header-tools">{disconnectHref && <a href={disconnectHref}>다른 방 연결</a>}
+        {document.fullscreenEnabled && <button className="command secondary" type="button" onClick={toggleFullscreen}><Maximize size={17} aria-hidden="true" />전체 화면 전환</button>}</div>
       </header>
       {fullscreenError && <p role="status">브라우저의 전체 화면 기능을 이용해 주세요.</p>}
       {!snapshot ? <section className="city-panel"><h1>공용 시장 연결 대기</h1><p>{waiting}</p></section> : <>
         <div className="city-display-title"><div><p className="city-muted">{snapshot.local ? '로컬 연습 · ' : ''}수업방 {snapshot.pin}</p><h1>{snapshot.round}라운드 <span>/ {snapshot.totalRounds}</span></h1></div><strong className="city-phase">{snapshot.status}</strong></div>
         <div className="city-display-grid">
-          <CityMarketMap assets={snapshot.assets} />
+          {joining ? <CityMarketMap assets={snapshot.assets} /> : <section className="city-panel city-public-news">
+            <h2><Megaphone size={21} aria-hidden="true" />{snapshot.closed ? '마감 결과' : '이번 라운드 뉴스'}</h2>
+            {snapshot.news.length ? <ul>{snapshot.news.map(({ title, detail, result }, index) => <li key={index}>{result && <span className="city-news-result">{result}</span>}<strong>{title}</strong><p>{detail}</p></li>)}</ul> : <p className="city-muted">공개된 뉴스가 없습니다.</p>}
+          </section>}
           <aside className="city-display-side">
-            {snapshot.status === '입장 대기' ? <section className="city-panel city-join"><h2>학생 참여 PIN</h2><strong>{snapshot.pin}</strong><p>{snapshot.participants}명 참여</p></section> : <>
+            {joining ? <section className="city-panel city-join">
+              <h2>{snapshot.local ? '학생 참여 PIN' : '학생 참여 QR'}</h2>
+              {!snapshot.local && <div className="display-student-qr"><QRCodeSVG value={getJoinUrl(snapshot.pin)} size={220} level="M" marginSize={4} title="학생 입장 QR" /></div>}
+              <span>학생 방 PIN</span><strong>{snapshot.pin}</strong><p>{snapshot.participants}명 참여</p>
+            </section> : <>
               {snapshot.showRanks && <PublicRankings rows={snapshot.ranks} teamMode={snapshot.teamMode} />}
               <section className="city-panel city-participants"><h2>참여 인원</h2><strong>{snapshot.participants}명</strong></section>
             </>}
           </aside>
         </div>
-        <section className="city-panel city-public-news"><h2><Megaphone size={21} aria-hidden="true" />{snapshot.closed ? '마감 결과' : '이번 라운드 뉴스'}</h2>
-          {snapshot.news.length ? <ul>{snapshot.news.map(({ title, detail, result }, index) => <li key={index}>{result && <span className="city-news-result">{result}</span>}<strong>{title}</strong><p>{detail}</p></li>)}</ul> : <p className="city-muted">공개된 뉴스가 없습니다.</p>}
-        </section>
+        {!joining && <CityMarketMap assets={snapshot.assets} />}
         <MarketActivity assets={snapshot.assets} trades={snapshot.trades} round={snapshot.round} showTrades={snapshot.showTrades} />
         <div className="city-public-macro"><span>기준금리 <strong>{snapshot.baseRate.toFixed(1)}%</strong></span><span>원/달러 <strong>{won(snapshot.exchangeRate)}</strong></span><span>물가지수 <strong>{snapshot.priceIndex.toFixed(3)}</strong></span></div>
       </>}

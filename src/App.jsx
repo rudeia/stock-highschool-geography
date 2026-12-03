@@ -30,6 +30,9 @@ import {
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { CityAssetArt, CityLessonPath } from './MarketCity.jsx';
+import { TeacherDisplayControl } from './ClassroomDisplay.jsx';
+import { ClassroomGuide } from './ClassroomGuide.jsx';
+import { getJoinUrl } from './lib/classroomDisplay.js';
 import { useMarketProjection } from './lib/useMarketProjection.js';
 import { isStudentOrder, parseWonAmount, studentMarketNotice } from './lib/studentMarket.js';
 import { buildArchiveRows, encodeArchiveCsv } from './lib/classroomArchive.js';
@@ -2018,11 +2021,6 @@ function formatDateTime(value) {
   }).format(new Date(value));
 }
 
-function getJoinUrl(roomPin) {
-  const origin = typeof window === 'undefined' ? '' : window.location.origin;
-  return `${origin}/?view=student&pin=${roomPin}&entry=qr`;
-}
-
 function getInitialRoomPin() {
   if (typeof window === 'undefined') return '';
   const pinFromUrl = new URLSearchParams(window.location.search).get('pin');
@@ -2034,7 +2032,7 @@ function getInitialView() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('view') === 'student' && params.get('entry') === 'qr') return 'student';
   if (guestTeacherRoute) return 'guest';
-  if (params.get('view') === 'host-login') return 'host-login';
+  if (params.get('view') === 'host-login' || params.has('classroom')) return 'host-login';
   return 'entry';
 }
 
@@ -5388,10 +5386,13 @@ function EntryView({ roomPin, onRoomPinChange, onStudentEntry, onTeacherEntry })
         {supabaseConfigured && <a className="command primary wide" href="/?view=guest">
           <Radio size={19} aria-hidden="true" />로그인 없이 교사 방 열기
         </a>}
+        {supabaseConfigured && <a className="command secondary wide" href="/?view=guest&resume=1">교사 코드로 이어하기</a>}
         <button className="command secondary wide" type="button" onClick={onTeacherEntry}>
           <School size={19} aria-hidden="true" />
           {supabaseConfigured ? '교사 계정으로 입장' : '교사용 대시보드'}
         </button>
+        {supabaseConfigured && <a className="command secondary wide" href="/?view=display"><Monitor size={19} aria-hidden="true" />교실 앞 화면 연결</a>}
+        <ClassroomGuide />
       </section>
     </main>
   );
@@ -6880,6 +6881,12 @@ async function downloadSavedTeacherRoom(id) {
   return downloadRoomArchive(bundle, submissions);
 }
 
+function teacherRoomUrl(roomId) {
+  const url = new URL('/?view=host-login', window.location.origin);
+  url.searchParams.set('classroom', roomId);
+  return url.href;
+}
+
 function TeacherRoomHistory({ ownerId, roomId }) {
   const [rooms, setRooms] = useState([]);
   const [message, setMessage] = useState('');
@@ -6899,21 +6906,19 @@ function TeacherRoomHistory({ ownerId, roomId }) {
     } catch (error) { setMessage(`기록 다운로드 실패 · ${error.message}`); }
     finally { setDownloading(''); }
   }
-  if (!rooms.length && !message) return null;
   return <details className="teacher-room-history">
-    <summary>내 다른 수업 방 · {rooms.length}개</summary>
-    <p>각 방은 생성 후 24시간 동안 다시 열 수 있습니다. 마지막 분기를 마감하면 종합 기록을 받을 수 있습니다.</p>
-    {rooms.map((room) => {
-      const link = new URL(window.location.href);
-      link.searchParams.set('classroom', room.id);
-      return <div className="teacher-room-history-row" key={room.id}>
+    <summary>교사용 방 링크 · 내 다른 수업 방 {rooms.length}개</summary>
+    <p>다른 기기에서 같은 교사 계정으로 로그인한 뒤 방을 이어갈 수 있습니다. 각 방은 생성 후 24시간 동안 유지됩니다.</p>
+    <a href={teacherRoomUrl(roomId)}>이 수업 방의 교사용 링크</a>
+    {rooms.map((room) => (
+      <div className="teacher-room-history-row" key={room.id}>
         <span><strong>PIN {room.pin}</strong> · {room.mode === 'team' ? '모둠전' : '개인전'} · {room.current_round}/{room.total_rounds}분기 · {phaseLabels[room.phase]}</span>
         <div className="teacher-room-history-actions">
-          <a href={link.href}>방 열기</a>
+          <a href={teacherRoomUrl(room.id)}>방 열기</a>
           {['closed', 'ended'].includes(room.phase) && room.current_round === room.total_rounds && <button type="button" onClick={() => download(room.id)} disabled={Boolean(downloading)}>{downloading === room.id ? '준비 중' : '기록 받기'}</button>}
         </div>
-      </div>;
-    })}
+      </div>
+    ))}
     {message && <p role="status">{message}</p>}
   </details>;
 }
@@ -6946,7 +6951,7 @@ function HostSetupView({
           <p className="eyebrow">교사용 방 관리</p>
           <h1>{guestTeacherRoute ? '게스트 수업 방 만들기' : `${hostId} 계정의 새 수업을 준비합니다.`}</h1>
           <p className="help-text">{guestTeacherRoute
-            ? '방을 만들면 학생에게 보여 줄 QR과 6자리 PIN이 생깁니다. 24시간 동안 같은 브라우저에서 방을 다시 열 수 있습니다.'
+            ? '방을 만들면 교실 앞 화면을 연결하는 코드와 학생용 QR·6자리 PIN이 생깁니다. 24시간 동안 같은 브라우저에서 방을 다시 열 수 있습니다.'
             : '현재 유지 중인 방이 없습니다. 새 방을 만들면 이 계정 전용 PIN과 시장 데이터가 생성됩니다.'}</p>
           <button className="command primary wide" type="button" onClick={onCreateRoom}>
             <Radio size={19} aria-hidden="true" />
@@ -8720,6 +8725,7 @@ export function App() {
   const [resetPassword, setResetPassword] = useState('');
   const [resetError, setResetError] = useState('');
   const [remoteRoomId, setRemoteRoomId] = useState(null);
+  const [unavailableRoomId, setUnavailableRoomId] = useState(null);
   const [syncStatus, setSyncStatus] = useState(supabaseConfigured ? '실시간 수업 연결 준비 중' : '로컬 연습 모드');
   const [studentSaveStatus, setStudentSaveStatus] = useState(() => ({
     status: supabaseConfigured ? 'idle' : 'local',
@@ -8728,11 +8734,12 @@ export function App() {
   const [toast, setToast] = useState(null);
   const [tradePending, setTradePending] = useState(false);
   const [roundClosing, setRoundClosing] = useState(false);
-  const remoteRefreshTimer = useRef(null);
+  const remoteRefreshVersion = useRef(0);
   const studentStateSaveTimer = useRef(null);
   const toastTimerRef = useRef(null);
   const shownToastIdsRef = useRef(new Set());
-  const restoredTeacherIdRef = useRef('');
+  const [teacherRoomCheck, setTeacherRoomCheck] = useState(null);
+  const [teacherRoomRetry, setTeacherRoomRetry] = useState(0);
   const creatingRoom = useRef(false);
   const remotePhaseRef = useRef({ initialized: false, roomId: '', round: 1, phase: 'setup' });
   const tradeLockRef = useRef(false);
@@ -8880,16 +8887,16 @@ export function App() {
 
   const [marketVisibility, setMarketVisibility] = useState({ ranks: true, trades: true });
   const marketSnapshot = useMemo(() => {
-    if (!hostAuthenticated || !roomReady || roomExpired) return null;
+    if (!hostAuthenticated || !roomReady || roomExpired || remoteRoomId) return null;
     const closed = ['closed', 'ended'].includes(phase);
     const publicAssets = assets.map((asset) => ({ id: asset.id, name: asset.name, price: asset.price, change: getChange(asset) }));
     const accounts = teamMode
       ? teamAccounts.filter((team) => players.some((player) => player.teamKey === team.key)).map((team) => team.tradeLogs)
-      : studentStates.filter((student) => remoteRoomId || !joined || Number(student.studentNumber) !== Number(studentNumber)).map((student) => student.tradeLogs);
-    if (!teamMode && !remoteRoomId && joined) accounts.push(tradeLogs);
+      : studentStates.filter((student) => !joined || Number(student.studentNumber) !== Number(studentNumber)).map((student) => student.tradeLogs);
+    if (!teamMode && joined) accounts.push(tradeLogs);
     const ranks = marketVisibility.ranks && gameStarted
       ? rankByReturn(finalResultRows.filter((row) => row.investedPrincipal > 0 && (teamMode || Number(row.studentNumber) > 0))
-        .map((row) => !teamMode && !remoteRoomId && joined && Number(row.studentNumber) === Number(studentNumber)
+        .map((row) => !teamMode && joined && Number(row.studentNumber) === Number(studentNumber)
           ? { ...row, nominalReturnRate: getInvestmentReturnRate(studentTotalAsset, investedPrincipal) }
           : row))
         .slice(0, 5)
@@ -8903,7 +8910,7 @@ export function App() {
     return {
       pin: roomPin, round, totalRounds, closed, teamMode, baseRate, exchangeRate, priceIndex,
       status: !gameStarted ? '입장 대기' : phase === 'ended' ? '수업 종료' : finalRoundClosed ? '보고서 제출' : isPaused ? '일시 정지' : phaseLabels[phase],
-      local: !remoteRoomId, participants: players.length, assets: publicAssets, ranks, news,
+      local: true, participants: players.length, assets: publicAssets, ranks, news,
       showRanks: marketVisibility.ranks, showTrades: marketVisibility.trades,
       trades: marketVisibility.trades ? summarizeMarketTrades(accounts, round, publicAssets) : [],
     };
@@ -9035,6 +9042,7 @@ export function App() {
       setTeacherUserId(teacherSession ? session.user.id : '');
       setHostId(teacherSession ? getTeacherDisplayName(session.user) : '');
       setAuthLoading(false);
+      if (teacherSession && new URLSearchParams(window.location.search).has('classroom')) setView('host');
     };
 
     getCurrentAuthSession()
@@ -9063,38 +9071,48 @@ export function App() {
     };
   }, []);
 
+  const restoringTeacherId = isTeacherSession(authSession) ? authSession.user.id : '';
   useEffect(() => {
-    const teacher = authSession?.user;
-    if (authLoading || !isTeacherSession(authSession) || !teacher?.id) return undefined;
-    if (restoredTeacherIdRef.current === teacher.id) return undefined;
-    restoredTeacherIdRef.current = teacher.id;
+    if (authLoading || !restoringTeacherId) return undefined;
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => controller.abort(), 12_000);
     let cancelled = false;
 
-    const preferredRoom = new URL(window.location.href).searchParams.get('classroom');
-    fetchRemoteActiveRoomByOwnerId(teacher.id, preferredRoom).then(async (bundle) => {
+    const preferredRoom = new URLSearchParams(window.location.search).get('classroom');
+    const checked = (error = '') => setTeacherRoomCheck({ teacherId: restoringTeacherId, attempt: teacherRoomRetry, error });
+    fetchRemoteActiveRoomByOwnerId(restoringTeacherId, preferredRoom, { signal: controller.signal }).then(async (bundle) => {
+      const remoteSubmissions = bundle ? await fetchRemoteSubmissions(bundle.room.id, controller.signal) : [];
       if (cancelled) return;
-      setSyncStatus(`${getTeacherDisplayName(teacher)} 계정의 수업 방을 확인했습니다.`);
       if (bundle) {
         applyRemoteRoomBundle(bundle);
-        if (preferredRoom === bundle.room.id) setView('host');
-        const remoteSubmissions = await fetchRemoteSubmissions(bundle.room.id);
-        if (cancelled) return;
         setSubmissions(remoteSubmissions);
-        setSyncStatus(`${getTeacherDisplayName(teacher)} 계정의 기존 방을 불러왔습니다.`);
+        setSyncStatus('이 교사 계정의 기존 수업 방을 불러왔습니다.');
+        if (preferredRoom) setView('host');
+        checked();
+      } else if (preferredRoom) {
+        setView('host');
+        checked('요청한 방을 이 교사 계정에서 찾을 수 없습니다. 방의 이용 시간과 로그인 계정을 확인해 주세요.');
       } else {
         setRoomReady(false);
         setRemoteRoomId(null);
         setRoomPin('');
-        setSyncStatus(`${getTeacherDisplayName(teacher)} 계정에 유지 중인 방이 없습니다.`);
+        setSyncStatus('이 교사 계정에 유지 중인 방이 없습니다.');
+        checked();
       }
-    }).catch((error) => {
-      if (!cancelled) setSyncStatus(`교사 방 확인 실패: ${error.message}`);
-    });
+    }).catch(() => {
+      if (!cancelled) checked('수업 방을 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
+    }).finally(() => window.clearTimeout(deadline));
 
     return () => {
       cancelled = true;
+      window.clearTimeout(deadline);
+      controller.abort();
     };
-  }, [applyRemoteRoomBundle, authLoading, authSession]);
+  }, [applyRemoteRoomBundle, authLoading, restoringTeacherId, teacherRoomRetry]);
+
+  const waitingForTeacherRoom = Boolean(restoringTeacherId && (teacherRoomCheck?.teacherId !== restoringTeacherId
+    || teacherRoomCheck?.attempt !== teacherRoomRetry));
+  const teacherRoomError = !waitingForTeacherRoom && restoringTeacherId ? teacherRoomCheck?.error : '';
 
   const openGuestDashboard = useCallback(({ userId, bundle, submissions }) => {
     setHostAuthenticated(true);
@@ -9115,13 +9133,17 @@ export function App() {
     setView('host');
   }, [applyRemoteRoomBundle]);
 
-  const refreshRemoteRoom = useCallback(async (roomId = remoteRoomId) => {
+  const refreshRemoteRoom = useCallback(async (roomId = remoteRoomId, signal) => {
     if (!supabaseConfigured || !roomId) return;
+    const version = ++remoteRefreshVersion.current;
     const [bundle, remoteSubmissions] = await Promise.all([
-      fetchRemoteRoomById(roomId),
-      fetchRemoteSubmissions(roomId),
+      fetchRemoteRoomById(roomId, signal),
+      fetchRemoteSubmissions(roomId, signal),
     ]);
-    if (bundle) applyRemoteRoomBundle(bundle);
+    if (signal?.aborted || version !== remoteRefreshVersion.current) return;
+    setUnavailableRoomId(bundle ? null : roomId);
+    if (!bundle) return;
+    applyRemoteRoomBundle(bundle);
     setSubmissions(remoteSubmissions);
   }, [applyRemoteRoomBundle, remoteRoomId]);
 
@@ -9164,18 +9186,53 @@ export function App() {
   useEffect(() => {
     if (!supabaseConfigured || !remoteRoomId) return undefined;
 
-    const unsubscribe = subscribeRemoteRoom(remoteRoomId, () => {
-      window.clearTimeout(remoteRefreshTimer.current);
-      remoteRefreshTimer.current = window.setTimeout(() => {
-        refreshRemoteRoom(remoteRoomId).catch((error) => setSyncStatus(`수업 연결 동기화 실패: ${error.message}`));
-      }, 150);
-    });
-
+    // A mobile tab may miss the socket handshake or sleep through a market update.
+    let active = true;
+    let pending = false;
+    let queued = false;
+    let timer = null;
+    let lastUpdate = 0;
+    let request;
+    async function sync() {
+      timer = null;
+      if (!active || document.hidden || !navigator.onLine) return;
+      if (pending) { queued = true; return; }
+      pending = true;
+      request = new AbortController();
+      const deadline = window.setTimeout(() => request.abort(), 12_000);
+      try {
+        await refreshRemoteRoom(remoteRoomId, request.signal);
+        lastUpdate = Date.now();
+      } catch (error) {
+        if (active) setSyncStatus(`수업 연결을 다시 시도합니다. ${error.message}`);
+      } finally {
+        window.clearTimeout(deadline);
+        pending = false;
+        if (queued && active) { queued = false; schedule(); }
+      }
+    }
+    function schedule() {
+      if (timer === null) timer = window.setTimeout(sync, 200);
+    }
+    const unsubscribe = subscribeRemoteRoom(remoteRoomId, schedule);
+    const interval = (hostAuthenticated ? 10000 : 15000) + Math.floor(Math.random() * 3000);
+    const watchdog = window.setInterval(() => {
+      if (Date.now() - lastUpdate >= interval) schedule();
+    }, interval);
+    window.addEventListener('online', schedule);
+    document.addEventListener('visibilitychange', schedule);
+    schedule();
     return () => {
-      window.clearTimeout(remoteRefreshTimer.current);
+      active = false;
+      request?.abort();
+      remoteRefreshVersion.current += 1;
+      window.clearTimeout(timer);
+      window.clearInterval(watchdog);
+      window.removeEventListener('online', schedule);
+      document.removeEventListener('visibilitychange', schedule);
       unsubscribe();
     };
-  }, [refreshRemoteRoom, remoteRoomId]);
+  }, [hostAuthenticated, refreshRemoteRoom, remoteRoomId]);
 
   useEffect(() => {
     if (supabaseConfigured || !joined) return;
@@ -9414,7 +9471,7 @@ export function App() {
         const data = await signUpTeacher({ email, password, displayName: hostLogin.displayName });
         setHostLogin((current) => ({ ...current, password: '', confirmPassword: '' }));
         if (data.session) {
-          restoredTeacherIdRef.current = '';
+          setTeacherRoomRetry((attempt) => attempt + 1);
           setStudentEntryAllowed(false);
           setView('host');
         } else {
@@ -9433,7 +9490,7 @@ export function App() {
         setView('host');
       } else {
         const data = await signInTeacher({ email, password });
-        restoredTeacherIdRef.current = '';
+        setTeacherRoomRetry((attempt) => attempt + 1);
         setHostLogin((current) => ({ ...current, password: '', confirmPassword: '' }));
         setHostId(getTeacherDisplayName(data.user));
         setStudentEntryAllowed(false);
@@ -9466,14 +9523,14 @@ export function App() {
   }
 
   async function handleTeacherSignOut() {
-    if (guestTeacherRoute && roomReady && !roomExpired && !window.confirm('로그아웃한 뒤 이 방을 다시 관리하려면 교사용 방 복구 링크가 필요합니다. 로그아웃할까요?')) return;
+    if (guestTeacherRoute && roomReady && !roomExpired && !window.confirm('로그아웃한 뒤 이 방을 다시 관리하려면 교사 이어하기 코드가 필요합니다. 로그아웃할까요?')) return;
     try {
       await signOutCurrentSession();
     } catch (error) {
       showToast({ title: '로그아웃 처리에 실패했습니다.', message: error.message, tone: 'error' });
       return;
     }
-    restoredTeacherIdRef.current = '';
+    setTeacherRoomRetry((attempt) => attempt + 1);
     setAuthSession(null);
     setHostAuthenticated(false);
     setTeacherUserId('');
@@ -10030,7 +10087,7 @@ export function App() {
     }
 
     if (guestTeacherRoute && remoteRoomId && !roomExpired
-      && !window.confirm('새 방을 만들면 현재 방의 학생 기록과 복구 링크가 삭제됩니다. 새 방을 만들까요?')) return;
+      && !window.confirm('새 방을 만들면 현재 방의 학생 기록과 교사 이어하기 코드가 삭제됩니다. 새 방을 만들까요?')) return;
     if (!guestTeacherRoute && remoteRoomId && !roomExpired
       && !window.confirm('새 PIN으로 수업 방을 만들까요? 이 방은 생성 후 24시간 동안 ‘내 다른 수업 방’에서 다시 열 수 있습니다.')) return;
     const nextPin = String(Math.floor(100000 + Math.random() * 900000));
@@ -10694,12 +10751,33 @@ export function App() {
           onLocalPractice={handleLocalTeacherPractice}
         />
       ) : null}
-      {view === 'host' && hostAuthenticated && (!joined || !supabaseConfigured) ? (
+      {view === 'host' && hostAuthenticated && (!joined || !supabaseConfigured) && (waitingForTeacherRoom || teacherRoomError) ? (
+        <main className="auth-screen">
+          <section className="auth-card">
+            <h1>교사 수업 방 확인</h1>
+            {waitingForTeacherRoom ? <p role="status">기존 수업 방을 확인하는 중입니다…</p> : <>
+              <p role="alert" className="auth-error">{teacherRoomError}</p>
+              <button className="command primary wide" type="button" onClick={() => setTeacherRoomRetry((attempt) => attempt + 1)}>다시 연결</button>
+              <a href="/?view=host-login">내 최근 수업으로</a>
+            </>}
+          </section>
+        </main>
+      ) : null}
+      {view === 'host' && hostAuthenticated && remoteRoomId && unavailableRoomId === remoteRoomId ? (
+        <main className="auth-screen">
+          <section className="auth-card">
+            <h1>이 기기에서 수업 방을 열 수 없습니다.</h1>
+            <p>다른 기기로 관리 권한이 이동했거나 수업 방의 이용 시간이 끝났습니다.</p>
+            <a className="command primary wide" href={guestTeacherRoute ? '/?view=guest&resume=1' : '/?view=host-login'}>{guestTeacherRoute ? '교사 코드로 이어하기' : '교사 계정으로 돌아가기'}</a>
+          </section>
+        </main>
+      ) : null}
+      {view === 'host' && hostAuthenticated && (!joined || !supabaseConfigured) && !waitingForTeacherRoom && !teacherRoomError && (!remoteRoomId || unavailableRoomId !== remoteRoomId) ? (
         <HostView
           newsFeed={newsFeed}
           marketControls={<>
-            <section className="city-projector-control" aria-label="교실 앞 화면">
-              <div><h2>교실 앞 화면</h2><p>공용 시장을 띄우고 학생과 함께 시황을 보세요.</p></div>
+            {remoteRoomId ? <TeacherDisplayControl key={remoteRoomId} roomId={remoteRoomId} expired={roomExpired} /> : !supabaseConfigured && <section className="city-projector-control" aria-label="교실 앞 화면">
+              <div><h2>교실 앞 화면</h2><p>연습 중에는 이 브라우저의 새 창으로 공용 시장을 볼 수 있습니다.</p></div>
               <div className="city-display-options">
                 <label><input type="checkbox" checked={marketVisibility.ranks} onChange={(event) => setMarketVisibility({ ...marketVisibility, ranks: event.target.checked })} />순위 공개</label>
                 <label><input type="checkbox" checked={marketVisibility.trades} onChange={(event) => setMarketVisibility({ ...marketVisibility, trades: event.target.checked })} />거래 동향 공개</label>
@@ -10707,7 +10785,8 @@ export function App() {
                   if (!openMarket()) showToast({ title: '공용 시장 창을 열 수 없습니다.', message: '이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요.', tone: 'error' });
                 }}><Monitor size={19} aria-hidden="true" />공용 시장 창 열기</button>
               </div>
-            </section>
+            </section>}
+            <ClassroomGuide />
             {!guestTeacherRoute && teacherUserId && remoteRoomId && <TeacherRoomHistory key={remoteRoomId} ownerId={teacherUserId} roomId={remoteRoomId} />}
             {guestTeacherRoute && remoteRoomId && !roomExpired && <GuestRecoveryControl key={remoteRoomId} roomId={remoteRoomId} />}
           </>}

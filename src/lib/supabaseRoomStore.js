@@ -331,20 +331,22 @@ function fromRoundResultRow(row) {
   };
 }
 
-async function fetchRoomBundle(query) {
-  const { data: room, error: roomError } = await query.single();
-  if (roomError) {
-    if (roomError.code === 'PGRST116') return null;
-    throw roomError;
-  }
+function withSignal(query, signal) {
+  return signal ? query.abortSignal(signal) : query;
+}
+
+async function fetchRoomBundle(query, signal) {
+  const { data: room, error: roomError } = await withSignal(query.maybeSingle(), signal);
+  if (roomError) throw roomError;
+  if (!room) return null;
 
   const [assetsResult, eventsResult, playersResult, teamsResult, statesResult, roundResultsResult] = await Promise.all([
-    supabase.from('assets').select('*').eq('room_id', room.id).order('name', { ascending: true }),
-    supabase.from('round_events').select('*').eq('room_id', room.id).order('created_at', { ascending: true }),
-    supabase.from('players').select(SAFE_PLAYER_COLUMNS).eq('room_id', room.id).order('joined_at', { ascending: true }),
-    supabase.from('team_accounts').select('*').eq('room_id', room.id).order('team_key', { ascending: true }),
-    supabase.from('student_states').select(SAFE_STUDENT_STATE_COLUMNS).eq('room_id', room.id).order('updated_at', { ascending: true }),
-    supabase.from('room_round_results').select('*').eq('room_id', room.id).order('round', { ascending: true }),
+    withSignal(supabase.from('assets').select('*').eq('room_id', room.id).order('name', { ascending: true }), signal),
+    withSignal(supabase.from('round_events').select('*').eq('room_id', room.id).order('created_at', { ascending: true }), signal),
+    withSignal(supabase.from('players').select(SAFE_PLAYER_COLUMNS).eq('room_id', room.id).order('joined_at', { ascending: true }), signal),
+    withSignal(supabase.from('team_accounts').select('*').eq('room_id', room.id).order('team_key', { ascending: true }), signal),
+    withSignal(supabase.from('student_states').select(SAFE_STUDENT_STATE_COLUMNS).eq('room_id', room.id).order('updated_at', { ascending: true }), signal),
+    withSignal(supabase.from('room_round_results').select('*').eq('room_id', room.id).order('round', { ascending: true }), signal),
   ]);
 
   if (assetsResult.error) throw assetsResult.error;
@@ -432,15 +434,15 @@ export async function fetchRemoteRoomPreviewByPin(pin) {
   };
 }
 
-export async function fetchRemoteActiveRoomByOwnerId(ownerUserId, preferredId) {
+export async function fetchRemoteActiveRoomByOwnerId(ownerUserId, preferredId, { signal } = {}) {
   if (!supabaseConfigured || !ownerUserId) return null;
-  const ownedRooms = () => supabase.from('rooms').select('*').eq('owner_user_id', ownerUserId)
+  const ownedRooms = supabase.from('rooms').select('*').eq('owner_user_id', ownerUserId)
     .gt('expires_at', new Date().toISOString()).neq('phase', 'expired');
-  if (preferredId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(preferredId)) {
-    const selected = await fetchRoomBundle(ownedRooms().eq('id', preferredId));
-    if (selected) return selected;
+  if (preferredId) {
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(preferredId)) return null;
+    return fetchRoomBundle(ownedRooms.eq('id', preferredId), signal);
   }
-  return fetchRoomBundle(ownedRooms().order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1));
+  return fetchRoomBundle(ownedRooms.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1), signal);
 }
 
 export async function fetchTeacherRoomHistory(ownerId, currentRoomId) {
@@ -456,9 +458,9 @@ export async function setRemoteMarketOption(roomId, key, value) {
   if (error) throw error;
 }
 
-export async function fetchRemoteRoomById(roomId) {
+export async function fetchRemoteRoomById(roomId, signal) {
   if (!supabaseConfigured || !roomId) return null;
-  return fetchRoomBundle(supabase.from('rooms').select('*').eq('id', roomId));
+  return fetchRoomBundle(supabase.from('rooms').select('*').eq('id', roomId), signal);
 }
 
 export async function updateRemoteRoom(roomId, patch, expected = {}) {
@@ -629,13 +631,13 @@ export async function upsertRemoteStudentState(roomId, state) {
   return fromStudentStateRow(data);
 }
 
-export async function fetchRemoteSubmissions(roomId) {
+export async function fetchRemoteSubmissions(roomId, signal) {
   if (!supabaseConfigured || !roomId) return [];
-  const { data, error } = await supabase
+  const { data, error } = await withSignal(supabase
     .from('final_submissions')
     .select('*')
     .eq('room_id', roomId)
-    .order('submitted_at', { ascending: true });
+    .order('submitted_at', { ascending: true }), signal);
   if (error) throw error;
   return data.map(fromSubmissionRow);
 }

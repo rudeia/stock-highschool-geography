@@ -1,0 +1,31 @@
+.classroom-guide {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0.65rem 0;
+  background: #f6f8fe;
+  color: #182d50;
+  border: 1px solid #cbd7e8;
+  border-radius: .7rem;
+  text-align: left;
+}
+.classroom-guide summary {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .7rem .85rem;
+  min-height: 44px;
+  box-sizing: border-box;
+  cursor: pointer;
+  list-style: none;
+}
+.classroom-guide summary::-webkit-details-marker { display: none; }
+.classroom-guide summary svg:last-child { margin-inline-start: auto; }
+.classroom-guide[open] summary svg:last-child { transform: rotate(180deg); }
+.classroom-guide-body { padding: 0 .85rem .85rem; }
+.classroom-guide-body ol { margin: .35rem 0; padding-inline-start: 1.4rem; }
+.classroom-guide-body li { margin-bottom: .65rem; }
+.classroom-guide-body p { margin: .2rem 0; color: #344965; font-size: .88rem; line-height: 1.55; }
+.classroom-guide-body .classroom-guide-tip { margin: .75rem 0 .3rem; }
+.classroom-guide-body a { display: inline-flex; align-items: center; min-height: 44px; gap: .35rem; color: #194db1; font-weight: 700; text-decoration: underline; }
+.classroom-guide :focus-visible { outline: 3px solid #3769cb; outline-offset: 2px; }

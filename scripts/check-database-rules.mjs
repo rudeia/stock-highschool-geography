@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { normalizeAssetPolicy, settleAccount, exDividendAssets } from '../src/lib/marketRules.js';
+import { checkClassroomDisplay } from './check-classroom-display.mjs';
 import { checkFinalRecords } from './check-class-records.mjs';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -204,4 +205,5 @@ const privileged=(await db.query("select proname,proacl::text as acl,proconfig f
 assert.equal(privileged.length,10);
 assert(privileged.every(fn=>fn.acl && !/(?:^|[,{])=X\//.test(fn.acl) && fn.proconfig.includes('search_path=\"\"')), 'privileged RPCs have explicit execute grants and empty search_path');
 console.log('PostgreSQL: migrations · RLS · atomic settlement rollback/retry · salaries · coupons/dividends · duplicate orders · team locks · pause/closing passed');
+await checkClassroomDisplay({ db, fixture, start, close, teacherRpc, studentRpc });
 await db.close();

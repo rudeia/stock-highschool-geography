@@ -293,3 +293,23 @@ body:has(.market-city-shell, .city-display) { min-width: 0; }
   .city-student .round-note-history .note-item-head small { color: #f8cc8c; }
   .city-student .reflection-open-input::placeholder { color: #bfcee1; }
 }
+
+.city-projector-control.remote-projector { display: grid; gap: .65rem; }
+.remote-projector h2, .projector-pairing, .display-header-tools { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.remote-projector p { line-height: 1.55; }
+.projector-pairing { justify-content: space-between; padding: .65rem .85rem; border: 1px solid #cbd9f4; border-radius: 12px; background: #fff; }
+.projector-pairing span, .projector-pairing strong { display: block; }
+.projector-pairing span { font-size: .82rem; }
+.projector-pairing strong { font-family: ui-monospace, monospace; font-size: clamp(1.2rem, 2.2vw, 1.65rem); letter-spacing: .07em; color: #163c82; }
+.projector-extras summary { cursor: pointer; padding: 6px 0; font-size: .85rem; }
+.projector-extras .command { margin: .25rem .3rem .25rem 0; }
+.display-pairing-card label { display: grid; gap: .4rem; }
+.display-pairing-card input { font: 600 1.2rem ui-monospace, monospace; letter-spacing: .06em; }
+.display-pairing-card > a, .display-header-tools a { color: var(--city-subtle, #455673); text-underline-offset: .2em; }
+.display-student-qr { width: min(100%, 230px); margin: .4rem auto; background: white; }
+.display-student-qr svg { display: block; width: 100%; height: auto; }
+.city-join { text-align: center; }
+.city-join > span, .city-join > strong { display: block; }
+.city-public-news li strong { font-size: clamp(1.08rem, 1.65vw, 1.5rem); }
+
+.guest-recovery-actions { display: flex; flex-wrap: wrap; gap: .45rem; }

@@ -8,10 +8,18 @@ export const supabaseConfigured = Boolean(supabaseUrl && supabasePublishableKey)
 export const guestTeacherRoute = typeof window !== 'undefined'
   && new URLSearchParams(window.location.search).get('view') === 'guest';
 
+const displayRoute = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'display';
 export const supabase = supabaseConfigured
   ? createClient(supabaseUrl, supabasePublishableKey, guestTeacherRoute ? {
     auth: {
       storageKey: `market-class-guest:${new URL(supabaseUrl).host}`,
+      detectSessionInUrl: false,
+    },
+  } : displayRoute ? {
+    auth: {
+      storageKey: 'market-class-display',
+      persistSession: false,
+      autoRefreshToken: false,
       detectSessionInUrl: false,
     },
   } : undefined)
