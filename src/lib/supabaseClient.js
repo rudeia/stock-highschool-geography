@@ -5,8 +5,16 @@ const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? 
 
 export const supabaseConfigured = Boolean(supabaseUrl && supabasePublishableKey);
 
+export const guestTeacherRoute = typeof window !== 'undefined'
+  && new URLSearchParams(window.location.search).get('view') === 'guest';
+
 export const supabase = supabaseConfigured
-  ? createClient(supabaseUrl, supabasePublishableKey)
+  ? createClient(supabaseUrl, supabasePublishableKey, guestTeacherRoute ? {
+    auth: {
+      storageKey: `market-class-guest:${new URL(supabaseUrl).host}`,
+      detectSessionInUrl: false,
+    },
+  } : undefined)
   : {
       auth: {
         getSession: async () => ({ data: { session: null }, error: null }),

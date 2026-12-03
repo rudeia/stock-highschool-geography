@@ -14,6 +14,7 @@ import {
   Landmark,
   LogIn,
   Megaphone,
+  Monitor,
   Pause,
   PiggyBank,
   Play,
@@ -28,6 +29,9 @@ import {
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import { CityAssetArt, CityLessonPath } from './MarketCity.jsx';
+import { useMarketProjection } from './lib/useMarketProjection.js';
+import { summarizeMarketTrades } from './lib/marketDisplay.js';
 import {
   buildNewRoomState,
   buildRegisteredIssue,
@@ -36,9 +40,12 @@ import {
   buildTradeLog,
   getRoomCapacityState,
 } from './lib/classroomStore.js';
-import { supabaseConfigured } from './lib/supabaseClient.js';
+import { RULES_VERSION, normalizeAssetPolicy, seededRandom, fundAccount, payRoundIncome, settleAccount, exDividendAssets, expectationCorrection, repriceForExpectation, computeQuarterInflation, concentrationFeedback, quarterlyDividendPerShare } from './lib/marketRules.js';
+import { guestTeacherRoute, supabaseConfigured } from './lib/supabaseClient.js';
+import { GuestRecoveryControl, GuestTeacherGate } from './GuestTeacher.jsx';
 import { isEasterEggTeacherId } from './lib/teacherLoginIdentity.js';
 import {
+  anonymousSessionErrorMessage,
   ensureAnonymousStudentSession,
   getCurrentAuthSession,
   getTeacherDisplayName,
@@ -52,8 +59,8 @@ import {
 } from './lib/supabaseAuth.js';
 import {
   createRemoteRoom,
+  startRemoteClassGame, startRemoteClassRound, beginRemoteClassClose, commitRemoteClassClose, executeRemoteClassOrder,
   deleteRemoteIssue,
-  deleteRemoteRoundDraftIssues,
   fetchRemoteActiveRoomByOwnerId,
   fetchRemoteStudentState,
   fetchRemoteStudentStates,
@@ -64,11 +71,8 @@ import {
   insertRemoteIssue,
   registerRemotePlayer,
   subscribeRemoteRoom,
-  updateRemoteIssues,
   updateRemoteRoom,
-  upsertRemoteAssets,
   upsertRemotePlayer,
-  upsertRemoteRoundResult,
   upsertRemoteTeamAccount,
   upsertRemoteTeamAccounts,
   upsertRemoteStudentState,
@@ -86,7 +90,6 @@ const MAX_EVENTS_PER_ROUND = 3;
 const MAX_CORPORATE_RISKS_PER_ROUND = 1;
 const CORPORATE_RISK_PREFIX = 'corp-risk';
 const EVENT_SUCCESS_PROBABILITY = 0.7;
-const EXPECTATION_WITHIN_SUCCESS_PROBABILITY = 0.3;
 const EXPECTATION_IMPACT_MULTIPLIER = 0.7;
 const DEFAULT_EVENT_PROBABILITY = EVENT_SUCCESS_PROBABILITY;
 const DELISTING_START_ROUND = 9;
@@ -97,7 +100,7 @@ const STRONG_NEGATIVE_IMPACT = -0.07;
 const REPEATED_EVENT_MULTIPLIERS = { 1: 1, 2: 1.6, 3: 2.2, 4: 2.7 };
 const PASSIVE_MARKET_MOVE = 0.05;
 // 배당 지급일과 학습 회고 체크포인트는 서로 독립적으로 관리한다.
-const DIVIDEND_ROUNDS = [3, 6, 9, 11];
+const DIVIDEND_ROUNDS = Array.from({ length: 12 }, (_, index) => index + 1);
 const LEARNING_CHECKPOINT_ROUNDS = [4, 8, 12];
 
 // Week 4 §3.6 — 체크포인트 라운드 학습 질문 (객관식 + 자유 서술)
@@ -121,20 +124,20 @@ const REFLECTION_PROMPTS = {
     },
   },
   8: {
-    title: 'R8 — 2년 차 점검 (수요견인 인플레이션)',
+    title: 'R8 — 2년 차 점검 (물가의 원인)',
     objective: {
-      question: '이 방의 평균 수익률이 높을 때 물가가 더 빨리 오른 이유로 가장 적절한 것은?',
+      question: '투자 수익률과 별개로 물가를 직접 높일 수 있는 요인은 무엇일까요?',
       options: [
-        '사람들 손에 돈이 많아져 물가 압력이 커졌기 때문 (수요견인)',
+        '원유·식량 공급 부족으로 생산 비용이 높아짐',
         '환율이 급락해서 수입품 가격이 올랐기 때문',
         '예금 금리가 올라 저축이 늘었기 때문',
       ],
       answerIndex: 0,
-      explanation: '시장 전체 수익률이 높을수록 가처분 자금이 늘어, 같은 상품에 더 많은 돈이 몰려 물가가 가속됩니다. 이를 수요견인 인플레이션이라고 합니다.',
+      explanation: '물가는 경기·소비 수요, 에너지·식량 공급, 환율과 금리의 시차 효과로 변합니다. 이 수업에서는 학생 투자 수익률을 물가에 직접 연결하지 않습니다.',
     },
     open: {
       label: '내가 관찰한 점',
-      placeholder: '내 수익률과 방 평균, 물가의 관계를 한 줄로 적어 보세요',
+      placeholder: '어떤 경기·공급·환율 변화가 구매력에 영향을 줬는지 적어 보세요',
     },
   },
   12: {
@@ -147,8 +150,7 @@ const REFLECTION_PROMPTS = {
   },
 };
 const REFLECTION_OPEN_MAX_BYTES = 200; // 자유 서술 200바이트 (한글 약 66자)
-const EX_DIVIDEND_RATIO = 0.5;
-const DIVIDEND_TIER_RATES = { growth: 0, stable: 0.05, highYield: 0.10 };
+const DIVIDEND_TIER_RATES = { growth: 0, stable: 0.03, highYield: 0.06 };
 const DIVIDEND_TIER_LABELS = { growth: '성장주(배당 없음)', stable: '안정 배당주', highYield: '고배당주' };
 const DIVIDEND_TIER_DISTRIBUTION = [
   { tier: 'growth', weight: 0.40 },
@@ -161,16 +163,13 @@ const SEED_UNEMPLOYMENT_RANGE = [3.0, 4.5];
 const SEED_EXCHANGE_RATE_RANGE = [1280, 1430];
 const SEED_ISSUE_INTENSITY_RANGE = [0.85, 1.15];
 const SEED_TRIGGER_SENSITIVITY_RANGE = [0.90, 1.10];
-// Week 4 §2.2 — 시드 D · 인플레이션 민감도 (방마다 같은 충격에 물가가 얼마나 더 민감하게 반응하는지)
+// 시드 D · 인플레이션 민감도 (방마다 같은 충격에 물가가 얼마나 더 민감하게 반응하는지)
 const SEED_INFLATION_SENSITIVITY_RANGE = [0.80, 1.20];
 
 // Week 4 §2.2 — 물가(인플레이션) 상수
 //   매 라운드 종료 시점에 priceIndex 갱신. 분기당 기본 1% + α (수요견인 / 이슈 / 거시) × 시드 D.
-//   학습 목표: 명목수익률과 실질수익률의 차이, "다 같이 벌면 물가가 따라온다"는 수요견인 직관 체험.
+//   학습 목표: 명목수익률과 실질수익률, 경기·공급·환율·금리와 물가의 관계.
 // Week 4 §2.2 — A안 (연 ~4% 수준): 한국 고물가기와 비슷한 일반 인플레이션 강도
-const BASE_INFLATION_RATE = 0.01;      // 분기(1라운드)당 1% 기본 = 연 ~4%
-const MIN_INFLATION_FLOOR = 0.003;     // 손실 라운드에도 최소 0.3%/round → 우상향 보장
-const DEMAND_PULL_COEF = 0.08;         // 집계수익률 증가분 → 인플레 변환 계수 (직전 대비 +5% 수익이면 +0.4%p 가속)
 const INITIAL_PRICE_INDEX = 1.000;
 // Week 1 B — 거래 수수료(매수·매도 양쪽) + 매도 시 거래세
 const TRADE_FEE_RATE = 0.0025;
@@ -293,6 +292,7 @@ function getPlayerConnectionLabel(player) {
 const phaseLabels = {
   setup: '라운드 준비',
   open: '장 진행 중',
+  closing: '장 정산 중',
   closed: '장 마감',
   ended: '게임 종료',
   expired: '방 만료',
@@ -318,9 +318,9 @@ const initialTradableAssets = [
   { id: 'sp500', type: 'etf', country: '미국', name: 'S&P 500 ETF', sector: '미국 대표지수', priceOptions: [48_000, 62_000, 76_000], color: '#1d4ed8' },
   { id: 'kospi', type: 'etf', country: '한국', name: 'KOSPI 200 ETF', sector: '한국 대표지수', priceOptions: [27_500, 34_500, 42_000], color: '#0f766e' },
   { id: 'realty', type: 'property', country: '한국', name: '도시부동산지수 추종 ETF', sector: '주거/상업 부동산 지수', priceOptions: [180_000, 250_000, 320_000], color: '#a16207' },
-  { id: 'oilFut', type: 'futures', country: '글로벌', name: '글로벌 원유 선물', sector: '에너지 원자재', priceOptions: [71_000, 88_000, 104_000], color: '#92400e' },
-  { id: 'grainFut', type: 'futures', country: '글로벌', name: '글로벌 곡물 선물', sector: '식량 원자재', priceOptions: [31_000, 45_000, 59_000], color: '#ca8a04' },
-  { id: 'goldFut', type: 'futures', country: '글로벌', name: '글로벌 금 선물', sector: '귀금속 안전자산', priceOptions: [78_000, 96_000, 118_000], color: '#d4a017' },
+  { id: 'oilFut', type: 'futures', country: '글로벌', name: '가상 원유 가격지수', sector: '에너지 원자재', priceOptions: [71_000, 88_000, 104_000], color: '#92400e' },
+  { id: 'grainFut', type: 'futures', country: '글로벌', name: '가상 곡물 가격지수', sector: '식량 원자재', priceOptions: [31_000, 45_000, 59_000], color: '#ca8a04' },
+  { id: 'goldFut', type: 'futures', country: '글로벌', name: '가상 금 가격지수', sector: '귀금속 안전자산', priceOptions: [78_000, 96_000, 118_000], color: '#d4a017' },
   { id: 'usdKrw', type: 'forex', country: '글로벌', name: '원/달러 환율 추종 ETN', sector: '외환 파생', priceOptions: [12_800, 13_500, 14_200], color: '#7c2d12' },
   { id: 'usBond', type: 'bond', country: '미국', name: '미국 10년 국채', sector: '선진국 국채', priceOptions: [91_000, 100_000, 108_000], color: '#334155', faceValue: 100_000, couponRate: 0.012 },
   { id: 'argBond', type: 'bond', country: '아르헨티나', name: '아르헨티나 국채', sector: '고위험 신흥국 국채', priceOptions: [64_000, 92_000, 115_000], color: '#be123c', faceValue: 100_000, couponRate: 0.040 },
@@ -329,29 +329,7 @@ const initialTradableAssets = [
 // 채권 라운드별 단리 이자 계산
 // portfolio: { [assetId]: shares }, assets: 자산 배열
 // 반환: { totalInterest, breakdown: [{assetId, name, shares, faceValue, rate, interest}] }
-function computeBondInterest(portfolio, assets) {
-  if (!portfolio || !assets) return { totalInterest: 0, breakdown: [] };
-  const breakdown = [];
-  let totalInterest = 0;
-  for (const asset of assets) {
-    if (asset.type !== 'bond') continue;
-    if (!asset.couponRate || !asset.faceValue) continue;
-    const shares = portfolio[asset.id] ?? 0;
-    if (shares <= 0) continue;
-    const interest = Math.round(shares * asset.faceValue * asset.couponRate);
-    if (interest <= 0) continue;
-    totalInterest += interest;
-    breakdown.push({
-      assetId: asset.id,
-      name: asset.name,
-      shares,
-      faceValue: asset.faceValue,
-      rate: asset.couponRate,
-      interest,
-    });
-  }
-  return { totalInterest, breakdown };
-}
+
 
 const financialProfileVariants = [
   { key: 'stable', label: '재무 안정형', revenue: 0.96, margin: 1.08, debt: 0.72, cash: 1.28, rd: 0.92, credit: 0.78 },
@@ -402,7 +380,7 @@ function createRandomizedAssets() {
       const jitter = (Math.random() * 2 - 1) * 0.01;  // -0.01 ~ +0.01
       dividendRate = Math.max(0, Math.round((base + jitter) * 10000) / 10000);
     }
-    return {
+    return normalizeAssetPolicy({
       ...asset,
       price,
       history: [price, price, price],
@@ -411,7 +389,7 @@ function createRandomizedAssets() {
       negativeStreak: 0,
       dividendTier,
       dividendRate,
-    };
+    });
   });
 }
 
@@ -422,7 +400,7 @@ function createEconomicSeed() {
   const exchangeRate = Math.round(SEED_EXCHANGE_RATE_RANGE[0] + Math.random() * (SEED_EXCHANGE_RATE_RANGE[1] - SEED_EXCHANGE_RATE_RANGE[0]));
   const issueIntensity = Number((SEED_ISSUE_INTENSITY_RANGE[0] + Math.random() * (SEED_ISSUE_INTENSITY_RANGE[1] - SEED_ISSUE_INTENSITY_RANGE[0])).toFixed(3));
   const triggerSensitivity = Number((SEED_TRIGGER_SENSITIVITY_RANGE[0] + Math.random() * (SEED_TRIGGER_SENSITIVITY_RANGE[1] - SEED_TRIGGER_SENSITIVITY_RANGE[0])).toFixed(3));
-  // Week 4 §2.2 — 시드 D · 인플레이션 민감도 (0.8 ~ 1.2)
+  // 시드 D · 인플레이션 민감도 (0.8 ~ 1.2)
   const inflationSensitivity = Number((SEED_INFLATION_SENSITIVITY_RANGE[0] + Math.random() * (SEED_INFLATION_SENSITIVITY_RANGE[1] - SEED_INFLATION_SENSITIVITY_RANGE[0])).toFixed(3));
   // 4자리 16진수 + 하이픈 + 1자리 (시드 D 식별) — 호스트 화면 표시용
   const baseHex = Math.floor(Math.random() * 0xFFFF).toString(16).toUpperCase().padStart(4, '0');
@@ -456,75 +434,12 @@ function applyTriggerSensitivity(macroSnapshot, sensitivity) {
   };
 }
 
-function getPortfolioShares(portfolio, assetId) {
-  const holding = portfolio?.[assetId];
-  if (typeof holding === 'number') return holding;
-  return Number(holding?.shares ?? 0);
-}
 
 // 배당일 라운드 마감 시점에 보유한 주식 수량을 기준으로 배당을 계산한다.
-function computeDividendPayout(currentPortfolio, assets, currentRound) {
-  const result = { totalDividend: 0, exDividendByAsset: {}, breakdown: [] };
-  if (!DIVIDEND_ROUNDS.includes(currentRound)) return result;
-  for (const asset of assets) {
-    if (asset.type !== 'stock' || asset.delisted) continue;
-    const shares = getPortfolioShares(currentPortfolio, asset.id);
-    if (shares <= 0) continue;
-    const rate = asset.dividendRate ?? 0;
-    if (rate <= 0) continue;
-    const dividendPerShare = Math.round(asset.price * rate);
-    const totalDividend = Math.round(dividendPerShare * shares);
-    if (totalDividend <= 0) continue;
-    const exDividendDrop = Math.round(dividendPerShare * EX_DIVIDEND_RATIO);
-    result.totalDividend += totalDividend;
-    result.exDividendByAsset[asset.id] = exDividendDrop;
-    result.breakdown.push({
-      id: asset.id,
-      name: asset.name,
-      shares,
-      tier: asset.dividendTier,
-      rate,
-      dividendPerShare,
-      totalDividend,
-      exDividendDrop,
-    });
-  }
-  return result;
-}
 
-function formatDividendShares(shares) {
-  return Number(shares).toLocaleString('ko-KR', { maximumFractionDigits: 1 });
-}
-
-function buildDividendLogs(breakdown, currentRound, existingLogs = []) {
-  return breakdown.map((entry, index) => buildTradeLog({
-    round: currentRound,
-    type: '배당 지급',
-    detail: `${currentRound}라운드 ${entry.name} · 마감 보유 ${formatDividendShares(entry.shares)}주 · ${DIVIDEND_TIER_LABELS[entry.tier]} · 배당 +${formatWon(entry.totalDividend)} · 배당락 -${formatWon(entry.exDividendDrop)}/주`,
-    sequence: existingLogs.length + index,
-    now: Date.now(),
-  }));
-}
-
-function mergeExDividendDrops(target, source) {
-  for (const [assetId, drop] of Object.entries(source)) {
-    target[assetId] = Math.max(target[assetId] ?? 0, drop);
-  }
-  return target;
-}
 
 // Week 2 E — 배당락을 자산 가격에 적용 + 히스토리 마지막 값도 동기화
-function applyExDividendDrop(assets, exDividendByAsset) {
-  const ids = Object.keys(exDividendByAsset);
-  if (ids.length === 0) return assets;
-  return assets.map((asset) => {
-    const drop = exDividendByAsset[asset.id];
-    if (!drop) return asset;
-    const nextPrice = Math.max(1000, Math.round((asset.price - drop) / 100) * 100);
-    const nextHistory = asset.history.slice(0, -1).concat([nextPrice]);
-    return { ...asset, price: nextPrice, history: nextHistory };
-  });
-}
+
 
 function getInitialPropertyIndexFromAssets(assets) {
   return assets.find((asset) => asset.type === 'property')?.price ?? 250_000;
@@ -542,7 +457,7 @@ const assetTypeLabels = {
   stock: '주식',
   etf: 'ETF',
   property: '부동산 ETF',
-  futures: '선물',
+  futures: '원자재 지수',
   bond: '채권',
   forex: '외환',
 };
@@ -553,7 +468,7 @@ const assetTypeFilterOptions = [
   { key: 'overseas-stock', label: '해외 주식' },
   { key: 'etf', label: 'ETF' },
   { key: 'bond', label: '채권' },
-  { key: 'futures', label: '선물' },
+  { key: 'futures', label: '원자재 지수' },
   { key: 'property', label: '부동산' },
   { key: 'forex', label: '외환' },
 ];
@@ -851,15 +766,15 @@ const assetLearningProfiles = {
     prompt: '부동산은 왜 금리와 대출 규제에 크게 반응할 수 있을까요?',
   },
   oilFut: {
-    story: '미래의 원유 가격 기대를 반영하는 원자재 선물입니다. 기업이 아니라 에너지 수요, 공급, 지정학적 불안이 가격 판단의 핵심입니다.',
+    story: '원유 가격의 움직임을 반영하는 가상 원자재 지수입니다. 기업이 아니라 에너지 수요, 공급, 지정학적 불안이 가격 판단의 핵심입니다.',
     metrics: [['기초자산', '원유'], ['수요 민감도', '높음'], ['공급 민감도', '매우 높음'], ['달러 민감도', '높음'], ['물가 연결성', '높음'], ['보관비용 영향', '있음'], ['변동성', '매우 높음']],
     signals: { stability: '낮음', growth: '보통', volatility: '높음' },
     riskTags: ['원자재', '유가민감', '지정학민감', '인플레이션민감'],
     sensitivity: ['산유국 감산', '중동 긴장', '원유 재고', '글로벌 경기'],
-    prompt: '원유 선물은 왜 기업 실적보다 수요·공급 뉴스에 더 민감할까요?',
+    prompt: '원유 가격지수은 왜 기업 실적보다 수요·공급 뉴스에 더 민감할까요?',
   },
   grainFut: {
-    story: '밀과 옥수수 같은 주요 곡물 가격 기대를 반영하는 식량 원자재 선물입니다. 기후, 전쟁, 비료, 물류 이슈가 모두 연결됩니다.',
+    story: '밀과 옥수수 같은 주요 곡물 가격 기대를 반영하는 식량 원자재 지수입니다. 기후, 전쟁, 비료, 물류 이슈가 모두 연결됩니다.',
     metrics: [['기초자산', '밀·옥수수'], ['기후 민감도', '매우 높음'], ['비료 민감도', '높음'], ['물류 민감도', '높음'], ['물가 연결성', '높음'], ['수출규제 영향', '높음'], ['변동성', '높음']],
     signals: { stability: '낮음', growth: '보통', volatility: '높음' },
     riskTags: ['식량민감', '기후민감', '물가민감', '원자재'],
@@ -883,8 +798,8 @@ const assetLearningProfiles = {
     prompt: '채권은 안전하다고만 생각하기 쉬운데, 저신용 국가 채권은 왜 위험자산처럼 움직일까요?',
   },
   goldFut: {
-    story: '금 가격을 추종하는 선물 상품입니다. 위기·인플레이션·실질금리 하락 국면에서 안전자산으로 주목받습니다.',
-    metrics: [['자산 유형', '귀금속 선물'], ['거래 시장', '글로벌'], ['주요 변수', '실질금리·달러'], ['안전자산성', '높음'], ['배당/이자', '없음'], ['보관 비용', '있음'], ['변동성', '중간']],
+    story: '국제 금 가격의 움직임을 단순화한 가상 가격지수입니다. 위기·인플레이션·실질금리 하락 국면에서 안전자산으로 주목받습니다.',
+    metrics: [['자산 유형', '귀금속 가격지수'], ['거래 시장', '글로벌'], ['주요 변수', '실질금리·달러'], ['안전자산성', '높음'], ['배당/이자', '없음'], ['게임 보관 비용', '없음'], ['변동성', '중간']],
     signals: { stability: '높음', growth: '보통', volatility: '보통' },
     riskTags: ['안전자산', '인플레이션헤지', '환율민감', '달러반대'],
     sensitivity: ['실질금리 변화', '달러 강세/약세', '지정학적 위기', '인플레이션 기대'],
@@ -926,26 +841,26 @@ const productLearningDetails = {
     checklist: ['기준금리와 대출금리는 오르는가 내리는가?', '대출 규제와 세금 정책은 수요를 늘리는가 줄이는가?', '가격뿐 아니라 거래량과 미분양 위험도 확인했는가?', '현금화가 쉬운 주식과 같은 방식으로 생각하고 있지 않은가?'],
   },
   oilFut: {
-    structure: '미래 인도 시점의 원유 가격 기대를 거래하는 선물 상품입니다. 기업의 재무제표보다 세계 원유 수요와 공급이 중요합니다.',
+    structure: '원유 가격의 움직임을 단순화한 가상 가격지수입니다. 기업의 재무제표보다 세계 원유 수요와 공급이 중요합니다.',
     returnSource: '산유국 감산·전쟁·재고 감소는 공급 부족 기대를, 경기 침체·증산·재고 증가는 수요 또는 공급 완화 기대를 만듭니다.',
     keyRisk: '원유는 지정학과 공급 결정에 매우 민감해 짧은 시간에 큰 폭으로 움직일 수 있습니다. 달러 가치도 가격에 영향을 줍니다.',
-    simulationRule: '실제 선물의 증거금·레버리지·만기·롤오버는 생략하고 원유 가격 방향과 변동성만 학습합니다.',
+    simulationRule: '전액을 내고 매수하는 가상 가격지수입니다. 실제 선물 계약과 다르며 증거금·레버리지·만기 거래를 하지 않습니다.',
     marketSensitivity: '매우 높음',
     checklist: ['가격 변화가 수요 때문인가 공급 때문인가?', '산유국 생산량과 원유 재고는 어떤 방향인가?', '전쟁·운송로 차질이 실제 공급을 줄였는가?', '실제 선물에는 레버리지와 만기 위험이 있다는 점을 구분했는가?'],
   },
   grainFut: {
-    structure: '밀·옥수수 등 주요 곡물의 미래 가격 기대를 반영하는 식량 원자재 선물입니다.',
+    structure: '밀·옥수수 등 주요 곡물 가격의 움직임을 반영하는 가상 가격지수입니다.',
     returnSource: '가뭄·홍수·전쟁·수출 제한은 공급 부족 기대를 높이고, 풍작·비료 가격 안정·수출 정상화는 공급 부담을 낮춥니다.',
     keyRisk: '날씨와 정책은 예측이 어렵고 식량은 대체가 제한적이어서 작은 공급 충격도 가격을 크게 움직일 수 있습니다.',
-    simulationRule: '실제 선물의 증거금·레버리지·만기·롤오버는 생략하고 곡물 가격 변화만 반영합니다.',
+    simulationRule: '전액 매수형 가상 곡물 가격지수입니다. 실제 선물 계약이 아니며 가격 방향과 공급 충격을 학습합니다.',
     marketSensitivity: '매우 높음',
     checklist: ['주요 곡창지대의 작황과 기후는 어떤가?', '수출 제한이나 전쟁이 실제 물류를 막고 있는가?', '비료·에너지 가격이 생산비를 올리는가?', '곡물 상승이 식품기업과 물가까지 어떻게 이어지는가?'],
   },
   goldFut: {
-    structure: '국제 금 가격의 미래 기대를 추종하는 귀금속 선물입니다. 기업 실적 대신 실질금리·달러·위기 심리가 핵심 변수입니다.',
+    structure: '국제 금 가격의 움직임을 반영하는 가상 귀금속 가격지수입니다. 기업 실적 대신 실질금리·달러·위기 심리가 핵심 변수입니다.',
     returnSource: '실질금리 하락, 달러 약세, 지정학적 불안이 금 수요를 높일 수 있고 반대 상황에서는 보유 매력이 약해질 수 있습니다.',
     keyRisk: '안전자산이라는 이름과 달리 이자를 주지 않으며 달러와 실질금리가 오르면 위기 상황에서도 하락할 수 있습니다.',
-    simulationRule: '실제 선물의 레버리지·만기·롤오버와 금 보관비용은 생략하고 금 가격 변화만 반영합니다.',
+    simulationRule: '전액 매수형 가상 금 가격지수입니다. 실제 선물 계약이 아니며 레버리지·만기·보관 비용을 적용하지 않습니다.',
     marketSensitivity: '높음',
     checklist: ['명목금리가 아니라 물가를 뺀 실질금리는 어떤 방향인가?', '달러가 강해지고 있는가 약해지고 있는가?', '위기 뉴스가 실제 안전자산 수요로 이어졌는가?', '금은 이자와 배당이 없다는 점을 고려했는가?'],
   },
@@ -1164,7 +1079,7 @@ const scenarioEvents = [
     title: '물가 둔화',
     detail: '소비자물가 상승률이 낮아지며 금리 부담 완화 기대가 커졌습니다.',
     principle: '물가가 안정되면 중앙은행이 금리를 덜 올리거나 내릴 여지가 생기고, 성장주와 채권 가격에 긍정적으로 작용할 수 있습니다.',
-    affectedAssets: ['성장주 상승 압력', '채권 가격 상승 압력', '원자재 선물 하락 압력', '예금 매력 일부 둔화'],
+    affectedAssets: ['성장주 상승 압력', '채권 가격 상승 압력', '원자재 지수 하락 압력', '예금 매력 일부 둔화'],
     discussionPrompt: '물가가 안정되면 왜 주식과 채권이 동시에 좋아질 수 있을까요?',
     financialLinks: ['물가', '할인율', '원자재 의존도', '금리 민감도'],
     issueOptions: [
@@ -1188,7 +1103,7 @@ const scenarioEvents = [
     title: '물가 재상승',
     detail: '물가가 다시 오르며 금리 인상과 기업 비용 부담 우려가 커졌습니다.',
     principle: '물가가 다시 오르면 금리 부담이 커지고 원가가 높은 기업의 이익 기대가 낮아질 수 있습니다. 원자재와 예금 선호는 커질 수 있습니다.',
-    affectedAssets: ['성장주 하락 압력', '채권 가격 하락 압력', '원자재 선물 상승 압력', '은행주 변동성 확대'],
+    affectedAssets: ['성장주 하락 압력', '채권 가격 하락 압력', '원자재 지수 상승 압력', '은행주 변동성 확대'],
     discussionPrompt: '물가 상승이 기업 매출에는 좋아 보여도 이익과 주가에는 부담이 될 수 있는 이유는 무엇일까요?',
     financialLinks: ['물가', '원자재 의존도', '부채비율', '금리 민감도'],
     issueOptions: [
@@ -1542,9 +1457,9 @@ const scenarioEvents = [
     title: '산유국 감산',
     detail: '주요 산유국이 원유 생산량을 줄일 수 있다는 소식이 나오며 에너지 가격 불확실성이 커졌습니다.',
     principle: '원유 공급이 줄어들면 에너지 가격 기대가 움직이고, 유류비 부담이 큰 산업의 변동 가능성이 커집니다.',
-    affectedAssets: ['원유 선물 변동성 확대', '정유/원자재 변동성 확대', '항공주 부담 가능성', '물가 압력 가능성'],
+    affectedAssets: ['원유 가격지수 변동성 확대', '정유/원자재 변동성 확대', '항공주 부담 가능성', '물가 압력 가능성'],
     discussionPrompt: '원유 가격 이슈가 항공, 식품, 채권까지 연결될 수 있는 이유는 무엇일까요?',
-    financialLinks: ['원유 선물', '유류비', '원자재 의존도', '물가'],
+    financialLinks: ['원유 가격지수', '유류비', '원자재 의존도', '물가'],
     issueOptions: [
       {
         title: 'OPEC+ 감산 연장 논의',
@@ -1572,9 +1487,9 @@ const scenarioEvents = [
     title: '원유 공급 안정',
     detail: '산유국 증산과 재고 증가 기대가 겹치며 원유 가격 부담이 완화될 수 있다는 전망이 나왔습니다.',
     principle: '원유 공급이 안정되면 에너지 가격 부담이 줄고, 유류비 비중이 큰 산업은 비용 완화 기대를 받을 수 있습니다.',
-    affectedAssets: ['원유 선물 하락 압력', '정유/원자재 조정 가능성', '항공주 비용 부담 완화', '식품 원가 부담 완화'],
+    affectedAssets: ['원유 가격지수 하락 압력', '정유/원자재 조정 가능성', '항공주 비용 부담 완화', '식품 원가 부담 완화'],
     discussionPrompt: '유가가 안정되면 왜 항공과 식품처럼 비용 민감 업종이 상대적으로 좋아질 수 있을까요?',
-    financialLinks: ['원유 선물', '유류비', '원자재 의존도', '물가'],
+    financialLinks: ['원유 가격지수', '유류비', '원자재 의존도', '물가'],
     issueOptions: [
       {
         title: '산유국 증산 가능성 부각',
@@ -1602,9 +1517,9 @@ const scenarioEvents = [
     title: '곡물 공급 충격',
     detail: '주요 곡물 생산 지역의 작황과 수출 정책이 흔들리며 식량 원자재 불확실성이 커졌습니다.',
     principle: '곡물 가격 기대가 움직이면 식품 원가, 소비자물가, 일부 국가의 재정과 통화가치까지 영향을 받을 수 있습니다.',
-    affectedAssets: ['곡물 선물 변동성 확대', '식품 기업 원가 부담 가능성', '물가 압력 가능성', '신흥국 채권 변동성 확대'],
+    affectedAssets: ['곡물 가격지수 변동성 확대', '식품 기업 원가 부담 가능성', '물가 압력 가능성', '신흥국 채권 변동성 확대'],
     discussionPrompt: '식량 가격 변화가 왜 한 기업의 문제가 아니라 경제 전체 이슈가 될 수 있을까요?',
-    financialLinks: ['곡물 선물', '식품 원가', '원자재 의존도', '물가'],
+    financialLinks: ['곡물 가격지수', '식품 원가', '원자재 의존도', '물가'],
     issueOptions: [
       {
         title: '주요 곡창지대 가뭄 확산',
@@ -1632,9 +1547,9 @@ const scenarioEvents = [
     title: '곡물 공급 안정',
     detail: '풍작 기대와 수출 제한 완화 가능성이 겹치며 식량 원자재 가격 부담이 낮아질 수 있다는 전망이 나왔습니다.',
     principle: '곡물 공급이 안정되면 식품 기업의 원가 부담이 줄고, 물가 압력도 일부 완화될 수 있습니다.',
-    affectedAssets: ['곡물 선물 하락 압력', '식품 기업 원가 완화 가능성', '물가 부담 완화 가능성', '고위험 수출국 채권 변수 점검'],
+    affectedAssets: ['곡물 가격지수 하락 압력', '식품 기업 원가 완화 가능성', '물가 부담 완화 가능성', '고위험 수출국 채권 변수 점검'],
     discussionPrompt: '곡물 가격이 내려가면 식품 기업과 물가, 금리 기대에 어떤 변화가 생길 수 있을까요?',
-    financialLinks: ['곡물 선물', '식품 원가', '원자재 의존도', '물가'],
+    financialLinks: ['곡물 가격지수', '식품 원가', '원자재 의존도', '물가'],
     issueOptions: [
       {
         title: '주요 곡창지대 풍작 전망',
@@ -1782,7 +1697,7 @@ const scenarioEvents = [
     title: '지정학적 긴장 확대',
     detail: '주요 지역의 군사적 긴장이 높아지며 원자재, 항공, 안전자산 변동성이 커졌습니다.',
     principle: '전쟁 위험은 공급망과 물류를 흔들고, 투자자는 위험자산을 줄이고 안전자산을 찾을 수 있습니다.',
-    affectedAssets: ['원유 선물 변동성 확대', '항공주 부담 가능성', '미국 국채 선호 가능성', '글로벌 ETF 부담 가능성'],
+    affectedAssets: ['원유 가격지수 변동성 확대', '항공주 부담 가능성', '미국 국채 선호 가능성', '글로벌 ETF 부담 가능성'],
     discussionPrompt: '전쟁 위험이 기업 실적과 투자 심리에 동시에 영향을 주는 이유는 무엇일까요?',
     financialLinks: ['안전자산 선호', '물류비', '유류비', '공급망'],
     issueOptions: [
@@ -1812,7 +1727,7 @@ const scenarioEvents = [
     title: '지정학적 긴장 완화',
     detail: '휴전 협상과 운송 정상화 기대가 겹치며 전쟁 관련 불안이 다소 누그러졌습니다.',
     principle: '전쟁 위험이 줄면 공급망과 물류비 부담이 완화되고, 위험자산 투자심리도 회복될 수 있습니다.',
-    affectedAssets: ['항공주 부담 완화 가능성', '원유 선물 안정 가능성', '미국 국채 선호 완화 가능성', '글로벌 ETF 심리 회복'],
+    affectedAssets: ['항공주 부담 완화 가능성', '원유 가격지수 안정 가능성', '미국 국채 선호 완화 가능성', '글로벌 ETF 심리 회복'],
     discussionPrompt: '전쟁 위험이 줄어들면 왜 항공, ETF, 원자재 가격이 함께 반응할 수 있을까요?',
     financialLinks: ['안전자산 선호', '물류비', '유류비', '공급망'],
     issueOptions: [
@@ -2109,6 +2024,7 @@ function getInitialView() {
   if (typeof window === 'undefined') return 'entry';
   const params = new URLSearchParams(window.location.search);
   if (params.get('view') === 'student' && params.get('entry') === 'qr') return 'student';
+  if (guestTeacherRoute) return 'guest';
   if (params.get('view') === 'host-login') return 'host-login';
   return 'entry';
 }
@@ -2156,7 +2072,7 @@ function getHoldingSummary(portfolio, assets) {
     : '보유 종목 없음';
 }
 
-function getPassiveMarketMove(asset, volatilityMode = 'standard') {
+function getPassiveMarketMove(asset, volatilityMode = 'standard', random = Math.random) {
   let mult = 1;
   if (asset?.type === 'stock') {
     if (asset.size === 'large') mult = PASSIVE_MOVE_LARGE_MULT;
@@ -2166,7 +2082,7 @@ function getPassiveMarketMove(asset, volatilityMode = 'standard') {
   else if (asset?.type === 'futures' && asset.id === 'goldFut') mult = PASSIVE_MOVE_GOLD_MULT;
   // Week 1 M — 변동성 학습 모드: ±5% → ±8% (1.6배)
   const volatilityBoost = volatilityMode === 'volatility' ? 1.6 : 1;
-  const raw = (Math.random() * 2 - 1) * PASSIVE_MARKET_MOVE * mult * volatilityBoost;
+  const raw = (random() * 2 - 1) * PASSIVE_MARKET_MOVE * mult * volatilityBoost;
   return Number(raw.toFixed(3));
 }
 
@@ -2617,23 +2533,6 @@ function updateAssetFinancials(asset, totalImpact, macroMove) {
   };
 }
 
-function buildImpactBreakdown(assets, directImpact, macroImpact, financialImpact, passiveImpact) {
-  return Object.fromEntries(
-    assets.map((asset) => {
-      const direct = Number(directImpact[asset.id] ?? 0);
-      const macro = Number(macroImpact[asset.id] ?? 0);
-      const financial = Number(financialImpact[asset.id] ?? 0);
-      const passive = Number(passiveImpact[asset.id] ?? 0);
-      return [asset.id, {
-        direct,
-        macro,
-        financial,
-        passive,
-        total: Number((direct + macro + financial + passive).toFixed(4)),
-      }];
-    }),
-  );
-}
 
 function moveAssetsLocally(currentAssets, modifier = {}, delistedIds = [], roundNumber = 1, macroMove = null, negativeStreakByAsset = {}, volatilityMode = 'standard', passiveImpactMap = null) {
   return currentAssets.map((asset) => {
@@ -2650,7 +2549,7 @@ function moveAssetsLocally(currentAssets, modifier = {}, delistedIds = [], round
     }
     const eventImpact = modifier[asset.id] ?? 0;
     const marketMove = passiveImpactMap?.[asset.id] ?? getPassiveMarketMove(asset, volatilityMode);
-    const nextPrice = Math.max(1000, Math.round((asset.price * (1 + marketMove + eventImpact)) / 100) * 100);
+    const nextPrice = Math.max(1, Math.round(asset.price * (1 + marketMove + eventImpact)));
     return {
       ...asset,
       price: nextPrice,
@@ -2662,7 +2561,7 @@ function moveAssetsLocally(currentAssets, modifier = {}, delistedIds = [], round
 }
 
 function getChange(asset) {
-  const before = asset.history.at(-2) ?? asset.price;
+  const before = asset.openingReferencePrice ?? asset.history.at(-2) ?? asset.price;
   if (!before) return 0;
   return ((asset.price - before) / before) * 100;
 }
@@ -2859,24 +2758,10 @@ function runRegressionChecks({ round, phase, gameStarted, salaryPaidRounds, trad
     }
   }
 
-  // (4) 물가 단조 증가 검사 — priceIndex가 항상 직전 라운드 이상
+  // CPI can decrease; only finite, positive indices are an invariant.
   {
-    const tl = Array.isArray(macroTimeline) ? macroTimeline : [];
-    if (tl.length < 2) {
-      checks.push({ id: 'inflation-mono', label: '물가 단조 증가', status: 'ok', detail: tl.length === 0 ? '아직 데이터 없음' : '1라운드만 진행됨' });
-    } else {
-      const violations = [];
-      for (let i = 1; i < tl.length; i += 1) {
-        if (tl[i].priceIndex < tl[i - 1].priceIndex) {
-          violations.push(tl[i].round);
-        }
-      }
-      if (violations.length === 0) {
-        checks.push({ id: 'inflation-mono', label: '물가 단조 증가', status: 'ok', detail: `${tl.length}라운드 모두 ≥ 이전` });
-      } else {
-        checks.push({ id: 'inflation-mono', label: '물가 단조 증가', status: 'fail', detail: `위반 라운드: ${violations.join(', ')}` });
-      }
-    }
+    const valid = (macroTimeline ?? []).every((point) => Number.isFinite(point.priceIndex) && point.priceIndex > 0);
+    checks.push({ id: 'inflation-valid', label: '물가지수 유효성', status: valid ? 'ok' : 'fail', detail: '경기·공급·환율·금리로 계산 · 디플레이션 허용' });
   }
 
   // (5) 시드 D 일관성 — economicSeed.inflationSensitivity가 초기값과 동일
@@ -3404,7 +3289,7 @@ const eventNewsroomDetails = {
   },
   'oil-supply-shock': {
     dateline: '국제 원유시장',
-    scene: '산유국 감산과 운송 차질 우려로 원유 선물 매수세가 강해졌습니다. 정유사는 판매가격 상승 가능성과 원유 조달비용 증가를 함께 계산하고, 항공사는 유류비 부담을 경계하고 있습니다.',
+    scene: '산유국 감산과 운송 차질 우려로 원유 가격지수 매수세가 강해졌습니다. 정유사는 판매가격 상승 가능성과 원유 조달비용 증가를 함께 계산하고, 항공사는 유류비 부담을 경계하고 있습니다.',
     quote: '유가 상승은 에너지 기업의 매출을 높일 수 있지만 모든 관련 기업의 이익을 자동으로 늘리지는 않습니다.',
     watch: '산유국 생산량, 원유 재고, 운송로, 정제마진과 항공유 가격',
   },
@@ -3654,10 +3539,10 @@ function getFinancialLinks(event) {
     'drug-setback': ['R&D 비중', '임상 일정', '현금보유', '약가 규제'],
     'fx-spike': ['수출비중', '환율노출', '해외 비용', '달러 부채'],
     'korea-us-chip-tension': ['국가노출', '공급망', '수출규제', '반도체 의존도'],
-    'oil-supply-shock': ['원유 선물', '유류비', '원자재 의존도', '물가'],
-    'oil-supply-relief': ['원유 선물', '유류비', '원자재 의존도', '물가'],
-    'grain-shock': ['곡물 선물', '식품 원가', '원자재 의존도', '물가'],
-    'grain-relief': ['곡물 선물', '식품 원가', '원자재 의존도', '물가'],
+    'oil-supply-shock': ['원유 가격지수', '유류비', '원자재 의존도', '물가'],
+    'oil-supply-relief': ['원유 가격지수', '유류비', '원자재 의존도', '물가'],
+    'grain-shock': ['곡물 가격지수', '식품 원가', '원자재 의존도', '물가'],
+    'grain-relief': ['곡물 가격지수', '식품 원가', '원자재 의존도', '물가'],
     'us-yield-spike': ['금리 민감도', '부채비율', '할인율', '안전자산'],
     'us-yield-cooldown': ['금리 민감도', '부채비율', '할인율', '안전자산'],
     'em-credit-stress': ['신용위험', '통화가치', '국가 부채', '안전자산 선호'],
@@ -3673,11 +3558,11 @@ function getFinancialLinks(event) {
 }
 
 function getResultLabel(event, compact) {
-  if (event.outcomeType === 'event') return compact ? '뉴스가 가격을 움직였어요' : '실제 이벤트 발생';
+  if (event.outcomeType === 'event') return compact ? '사건 실현 · 기대와 비교' : '실제 이벤트 발생 · 기대 대비 재평가';
   if (event.outcomeType === 'expectation') return compact ? '기대감이 가격을 움직였어요' : '이슈 기대감 반영';
   // Week 3 H — 반전 케이스 라벨
   if (event.outcomeType === 'reverse') return compact ? '예상이 빗나가 반대로 움직였어요' : '이슈 무산, 반대 흐름 부각';
-  if (event.outcomeType === 'failed') return compact ? '뉴스가 실패했어요' : '이슈 실패';
+  if (event.outcomeType === 'failed') return compact ? '무산 · 선반영 기대 재평가' : '이슈 무산 · 기대 조정';
   return event.didApply ? '영향 반영' : '영향 미반영';
 }
 
@@ -3713,7 +3598,7 @@ function getImpactBreakdownRows(summary, assets) {
 }
 
 const impactContributionLabels = [
-  ['direct', '이슈'],
+  ['direct', '기대 대비'],
   ['macro', '거시'],
   ['financial', '재무'],
   ['passive', '시장'],
@@ -3725,7 +3610,7 @@ function ImpactBreakdown({ rows, limit = 6 }) {
       <div className="explain-head">
         <strong>종목별 최종 변동 계산</strong>
         <b className="result-badge expectation">분기 기여도</b>
-        <span>이슈·거시·재무·기본 시장 변동의 합계입니다.</span>
+        <span>공개 가격에 이미 반영된 기대와 실제 결과의 차이, 기본 시장 변동을 합산했습니다. 배당락은 별도입니다.</span>
       </div>
       <div className="impact-breakdown-list">
         {rows.slice(0, limit).map((row) => (
@@ -3759,7 +3644,7 @@ function formatAssetPrice(asset) {
 // Week 4 §2.2 Phase B — 인플레이션 체크포인트 카드
 //   R4·R8·R12 종료 시점에 학생/교사 화면 모두에 노출.
 //   학습 목표: "명목수익률 ≠ 실질수익률"을 숫자로 직접 체험.
-//   수요견인 인식: 방 평균 수익이 높을수록 물가가 더 빨리 올랐다는 점을 안내.
+//   물가의 원인은 투자수익률과 분리해 안내한다.
 // Week 4 §3.6 — 체크포인트 학습 질문 패널 (객관식 1 + 자유 서술 1)
 function ReflectionPrompt({ round, reflection, onReflectionChange, readOnly = false }) {
   const prompt = REFLECTION_PROMPTS[round];
@@ -3867,14 +3752,7 @@ function InflationCheckpointCard({ round, totalAsset, investedPrincipal, priceIn
     ? '물가를 이기려면 꾸준히 벌어야 합니다. 남은 라운드에서 따라잡을 수 있어요.'
     : '최종 결과에서는 통장에 찍힌 숫자와 실제 구매력을 함께 비교해 보세요.';
 
-  // 수요견인 코멘트: 방 평균 수익률이 높으면 물가 가속 인식 강화
-  const aggregatePct = aggregateReturn != null ? aggregateReturn * 100 : null;
-  let demandPullComment = null;
-  if (aggregatePct != null && aggregatePct >= 10) {
-    demandPullComment = `이 방 평균 수익률이 +${aggregatePct.toFixed(1)}%로 높아, 물가 상승이 가속됐어요. (수요견인 인플레이션)`;
-  } else if (aggregatePct != null && aggregatePct >= 5) {
-    demandPullComment = `이 방 평균 수익률이 +${aggregatePct.toFixed(1)}%로 양호한 편이라, 물가에도 영향이 있었어요.`;
-  }
+  const marketReturnNote = aggregateReturn == null ? '' : `학급 평균 투자수익률은 ${(aggregateReturn * 100).toFixed(1)}%입니다. 물가는 학생 수익률과 독립된 경기·공급·환율·금리 조건으로 계산합니다.`;
 
   return (
     <section className={compact ? 'inflation-checkpoint-card compact' : 'inflation-checkpoint-card'} aria-label={`R${round} 인플레이션 체크포인트`}>
@@ -3893,7 +3771,7 @@ function InflationCheckpointCard({ round, totalAsset, investedPrincipal, priceIn
         </div>
         <div className="inflation-row">
           <span>물가지수</span>
-          <strong>{priceIndex.toFixed(3)} <em className="neutral">(+{cumulativeInflationPct.toFixed(1)}%)</em></strong>
+          <strong>{priceIndex.toFixed(3)} <em className="neutral">({cumulativeInflationPct >= 0 ? '+' : ''}{cumulativeInflationPct.toFixed(1)}%)</em></strong>
         </div>
         <div className="inflation-row real">
           <span>실질 순자산</span>
@@ -3906,9 +3784,9 @@ function InflationCheckpointCard({ round, totalAsset, investedPrincipal, priceIn
       </div>
       <p className="inflation-checkpoint-note">
         명목으로는 {nominalReturnPct >= 0 ? '+' : ''}{nominalReturnPct.toFixed(1)}% 였지만, 물가를 빼면 실질은 {realReturnPct >= 0 ? '+' : ''}{realReturnPct.toFixed(1)}% 였습니다.
-        구매력 기준으로는 <strong>{Math.abs(gapPct).toFixed(1)}%p</strong> 만큼 줄어든 셈입니다. {closingMessage}
+        명목과 실질 수익률의 차이는 <strong>{Math.abs(gapPct).toFixed(1)}%p</strong>입니다. {closingMessage}
       </p>
-      {demandPullComment ? <p className="inflation-checkpoint-demand-pull">{demandPullComment}</p> : null}
+      {marketReturnNote ? <p className="inflation-checkpoint-demand-pull">{marketReturnNote}</p> : null}
       {/* Week 4 §4.8 — 체크포인트에서 거시 시계열 라이트 차트 노출 */}
       {Array.isArray(macroTimeline) && macroTimeline.length > 0 ? (
         <MacroTimelineSparklines timeline={macroTimeline} compact title="거시 흐름 점검" />
@@ -3929,7 +3807,7 @@ function RoundExplanation({ summary, assets, compact = false }) {
   const [expandedRound, setExpandedRound] = useState(null);
   const detailsOpen = Number(expandedRound) === Number(summary?.round);
 
-  if (!summary?.events?.length && !summary?.macroAlerts?.length) {
+  if (!summary?.round) {
     return (
       <section className="explain-panel muted" aria-label="라운드 해설">
         <div className="panel-heading">
@@ -3943,7 +3821,7 @@ function RoundExplanation({ summary, assets, compact = false }) {
 
   const events = summary.events ?? [];
   const directCount = events.filter((event) => event.didApply && event.outcomeType !== 'expectation').length;
-  const expectationCount = events.filter((event) => event.outcomeType === 'expectation').length;
+  const expectationCount = summary.pricing ? events.length : events.filter((event) => event.outcomeType === 'expectation').length;
   const reverseCount = events.filter((event) => event.outcomeType === 'reverse').length;
   const skippedCount = events.filter((event) => event.didApply === false && event.outcomeType !== 'reverse').length;
   const impactBreakdownRows = getImpactBreakdownRows(summary, assets);
@@ -3966,8 +3844,8 @@ function RoundExplanation({ summary, assets, compact = false }) {
       </div>
       <p className="explanation-guide">결과를 먼저 확인한 뒤, 내 자산이 왜 움직였는지 살펴보세요.</p>
       <div className="explanation-overview" aria-label="라운드 결과 요약">
-        <div><span>직접 반영</span><strong>{directCount}개</strong></div>
-        <div><span>기대 선반영</span><strong>{expectationCount}개</strong></div>
+        <div><span>사건 실현</span><strong>{directCount}개</strong></div>
+        <div><span>기대 반영 뉴스</span><strong>{expectationCount}개</strong></div>
         <div><span>반대 흐름</span><strong>{reverseCount}개</strong></div>
         <div><span>미반영</span><strong>{skippedCount}개</strong></div>
       </div>
@@ -4038,6 +3916,7 @@ function RoundExplanation({ summary, assets, compact = false }) {
                 <span>{event.affectedAssets.join(' · ')}</span>
               </div>
               <p className="simple-explain">{getSimpleExplanation(event)}</p>
+              {summary.pricing ? <p className="help-text">뉴스 공개 때 기대가 가격에 반영됐습니다. 아래 이슈별 수치는 사건 자체의 영향이며, 실제 추가 변동은 이미 반영한 기대와 비교해 결정됩니다.</p> : null}
               {(event.didApply !== false || event.outcomeType === 'reverse') && movers.length ? (
                 <div className="impact-chips summary-impact" aria-label={`${event.title} 주요 영향 자산`}>
                   {movers.slice(0, 3).map((mover) => (
@@ -4098,7 +3977,7 @@ function RoundExplanation({ summary, assets, compact = false }) {
               {event.didApply === false && event.outcomeType !== 'reverse' ? (
                 <p className="no-impact">
                   <strong>{event.failureTitle}</strong>
-                  <span>{event.failureDetail} 이 이슈의 직접 가격 영향은 0이며, 같은 라운드의 거시 변화와 기본 시장 변동은 별도로 반영됐습니다.</span>
+                  <span>{event.failureDetail} 이 사건은 실현되지 않았지만 공개 때 반영한 기대가 되돌려질 수 있습니다. 최종 가격에는 다른 이슈와 시장 변동도 함께 반영됩니다.</span>
                 </p>
               ) : null}
               {event.conflictLabel && event.didApply ? (
@@ -4143,7 +4022,7 @@ function IssueTicker({ events, phase, compact = false }) {
             <strong>{event.title}</strong>
             <small className="friendly-term">{getSimpleExplanation(event)}</small>
             <NewsArticleContent event={event} compact={compact} />
-            {phase === 'open' ? <em>장 마감 후 이 이슈가 실제 가격에 반영됐는지 확인해보세요.</em> : null}
+            {phase === 'open' ? <em>공개 시 반영한 기대와 장 마감의 실제 결과가 어떻게 달랐는지 확인해보세요.</em> : null}
           </article>
         ))}
       </div>
@@ -4481,33 +4360,6 @@ function createTeamAccounts(funded) {
   }));
 }
 
-function fundTeamAccounts(teamAccounts) {
-  return teamAccounts.map((team) => ({
-    ...team,
-    cash: team.bankrupt ? 0 : Math.max(team.cash, INITIAL_CASH),
-    deposit: 0,
-    depositInterestEarned: 0,
-    portfolio: {},
-    lastDividendRound: 0,
-    tradeHolder: null,
-    tradeHolderExpiresAt: null,
-    negativeRounds: 0,
-    bankrupt: false,
-  }));
-}
-
-function payTeamRoundSalary(teamAccounts, players) {
-  return teamAccounts.map((team) => {
-    const memberCount = players.filter((player) => player.teamKey === team.key).length;
-    const salaryTotal = ROUND_SALARY * memberCount;
-    return team.bankrupt
-      ? team
-      : {
-          ...team,
-          cash: team.cash + salaryTotal,
-        };
-  });
-}
 
 function getStudentDisplayName(studentNumber, nickname) {
   return studentNumber ? `${studentNumber}번 ${nickname}` : nickname;
@@ -4537,12 +4389,12 @@ function cleanTeamTradeLock(team) {
 }
 
 function getTeamParticipantRows(teamAccounts, assets, players = [], gameStarted = false, round = 1, phase = 'setup') {
-  return teamAccounts.map((team) => {
+  return teamAccounts.filter((team) => players.some((player) => player.teamKey === team.key)).map((team) => {
     const cleanTeam = cleanTeamTradeLock(team);
     const holdingsValue = getPortfolioValue(cleanTeam.portfolio, assets);
     const totalAsset = cleanTeam.cash + cleanTeam.deposit + holdingsValue;
     const memberCount = players.filter((player) => player.teamKey === cleanTeam.key).length;
-    const investedPrincipal = getInvestedPrincipal({ gameStarted, round, phase, memberCount });
+    const investedPrincipal = cleanTeam.contributedPrincipal || getInvestedPrincipal({ gameStarted, round, phase, memberCount });
     return {
       id: cleanTeam.key,
       name: cleanTeam.name,
@@ -4626,10 +4478,10 @@ function buildFinalResultRows({
   priceIndex,
 }) {
   if (roomMode === 'team') {
-    return teamAccounts.map((team) => {
+    return teamAccounts.filter((team) => players.some((player) => player.teamKey === team.key)).map((team) => {
       const cleanTeam = cleanTeamTradeLock(team);
       const members = players.filter((player) => player.teamKey === cleanTeam.key);
-      const investedPrincipal = getInvestedPrincipal({
+      const investedPrincipal = cleanTeam.contributedPrincipal || getInvestedPrincipal({
         gameStarted,
         round,
         phase: 'closed',
@@ -4658,7 +4510,7 @@ function buildFinalResultRows({
     const portfolio = state?.portfolio ?? {};
     const cash = state?.cash ?? player.cash ?? 0;
     const deposit = state?.deposit ?? player.deposit ?? 0;
-    const investedPrincipal = getInvestedPrincipal({ gameStarted, round, phase: 'closed' });
+    const investedPrincipal = state?.contributedPrincipal || getInvestedPrincipal({ gameStarted, round, phase: 'closed', salaryPaidRounds: state?.salaryPaidRounds });
     const snapshot = buildAccountPerformanceSnapshot({
       cash,
       deposit,
@@ -4689,7 +4541,7 @@ function buildFinalResultRows({
 }
 
 function getAssetBucket(asset) {
-  if (asset.type === 'futures') return '선물';
+  if (asset.type === 'futures') return '원자재 지수';
   if (asset.type === 'bond') return '채권';
   if (asset.type === 'etf') return asset.country === '미국' ? '해외 ETF' : '국내 ETF';
   if (asset.type === 'property') return '부동산';
@@ -4705,7 +4557,7 @@ function getInvestorType({ cashLikeAsset, holdingsValue, portfolioRows, totalAss
     return acc;
   }, {});
   const overseasValue = (buckets['해외 주식'] ?? 0) + (buckets['해외 ETF'] ?? 0);
-  const futuresValue = buckets['선물'] ?? 0;
+  const futuresValue = buckets['원자재 지수'] ?? 0;
   const stableValue = cashLikeAsset + (buckets['채권'] ?? 0);
   const domesticStockValue = buckets['국내 주식'] ?? 0;
 
@@ -4948,24 +4800,11 @@ function PortfolioDonut({ cash, deposit, portfolio, assets }) {
 
   if (!total) return null;
 
-  // Week 1 F — 섹터 편중 경고: 예금 제외, 단일 투자상품이 60% 초과인지 검사
-  const investableTotal = total - deposit;
-  const investableSlices = slices.filter((s) => s.label !== '예금');
-  const topInvestable = investableSlices.reduce((max, s) => (s.value > max.value ? s : max), { label: '', value: 0 });
-  const topRatio = investableTotal > 0 ? (topInvestable.value / investableTotal) * 100 : 0;
-  let lightStatus = 'green';
-  let lightLabel = '분산이 잘 되어 있습니다';
-  if (topRatio > 60) {
-    lightStatus = 'red';
-    lightLabel = `${topInvestable.label}에 ${Math.round(topRatio)}% 집중 — 위험합니다`;
-  } else if (topRatio > 40) {
-    lightStatus = 'amber';
-    lightLabel = `${topInvestable.label}이 ${Math.round(topRatio)}% — 비중을 점검하세요`;
-  }
-  // 간단한 분산 점수: 보유 자산 종류 × 단일종목 비중 페널티
+  const feedback = concentrationFeedback({ cash, deposit, holdings: holdingRows.map(({ asset, value }) => ({ label: asset.name, value })) });
+  const lightStatus = feedback.status;
+  const lightLabel = feedback.label;
   const holdingCount = holdingRows.length;
-  const penaltyFromTop = Math.min(60, Math.max(0, topRatio - 20));
-  const diversificationScore = Math.max(0, Math.min(100, Math.round(20 + holdingCount * 10 - penaltyFromTop)));
+  const diversificationScore = feedback.score;
 
   return (
     <section className="portfolio-donut-panel" aria-label="내 자산 구성 원 그래프">
@@ -5012,7 +4851,8 @@ function PortfolioDonut({ cash, deposit, portfolio, assets }) {
         </span>
         <div className="concentration-text">
           <strong>{lightLabel}</strong>
-          <span>분산투자 점수 {diversificationScore}점 / 100점 (보유 {holdingCount}종)</span>
+          <span>{diversificationScore == null ? '투자 분산도는 투자 상품 보유 후 표시됩니다.' : `종목 분산도 ${diversificationScore}점 / 100점 (보유 ${holdingCount}종)`}</span>
+          <span>{feedback.note}</span>
         </div>
       </div>
     </section>
@@ -5025,7 +4865,7 @@ function TeacherStudentMonitor({ players, activeStudent, assets, studentStates, 
   );
   const monitoredStudents = [
     ...(activeStudent.name.includes('(대기)') ? [] : [activeStudent]),
-    ...players.map((player) => {
+    ...players.filter((player) => getStudentDisplayName(player.studentNumber, player.name) !== activeStudent.name).map((player) => {
       const state = roomMode === 'individual'
         ? stateByStudentNumber.get(Number(player.studentNumber))
         : null;
@@ -5216,7 +5056,7 @@ function TeacherSubmissionPanel({ players, submissions, gameFinished, allSubmiss
 }
 
 function TeacherRankingPanel({ players, submissions, activeStudent, gameFinished }) {
-  const activeStudentRows = activeStudent.name.includes('(대기)')
+  const activeStudentRows = activeStudent.name.includes('(대기)') || players.some((player) => player.id === activeStudent.id || getStudentDisplayName(player.studentNumber, player.name) === activeStudent.name)
     ? []
     : [{
         nickname: activeStudent.name,
@@ -5234,7 +5074,7 @@ function TeacherRankingPanel({ players, submissions, activeStudent, gameFinished
         ...players.map((player) => ({
           nickname: getStudentDisplayName(player.studentNumber, player.name),
           totalAsset: player.totalAsset ?? Math.round(INITIAL_CASH * (1 + player.returnRate / 100)),
-          cashLikeAsset: player.cash ?? 0,
+          cashLikeAsset: (player.cash ?? 0) + (player.deposit ?? 0),
           investmentAsset: Math.max(0, (player.totalAsset ?? Math.round(INITIAL_CASH * (1 + player.returnRate / 100))) - (player.cash ?? 0) - (player.deposit ?? 0)),
           returnRate: player.returnRate,
           investorType: '제출 전',
@@ -5248,7 +5088,7 @@ function TeacherRankingPanel({ players, submissions, activeStudent, gameFinished
         <h2>{gameFinished ? '최종 순위' : '실시간 수익률 랭킹'}</h2>
       </div>
       <ol className="ranking-list detailed">
-        {[...submittedRows].sort((a, b) => b.totalAsset - a.totalAsset).map((player, index) => {
+        {submittedRows.filter((row, index, rows) => rows.findIndex((other) => other.nickname === row.nickname) === index).sort((a, b) => b.totalAsset - a.totalAsset).map((player, index) => {
           const total = player.totalAsset || 1;
           const cashRatio = ((player.cashLikeAsset ?? 0) / total) * 100;
           const investmentRatio = ((player.investmentAsset ?? 0) / total) * 100;
@@ -5534,9 +5374,12 @@ function EntryView({ roomPin, onRoomPinChange, onStudentEntry, onTeacherEntry })
           </button>
         </form>
         <div className="entry-divider"><span>또는</span></div>
+        {supabaseConfigured && <a className="command primary wide" href="/?view=guest">
+          <Radio size={19} aria-hidden="true" />로그인 없이 교사 방 열기
+        </a>}
         <button className="command secondary wide" type="button" onClick={onTeacherEntry}>
           <School size={19} aria-hidden="true" />
-          교사용 대시보드
+          {supabaseConfigured ? '교사 계정으로 입장' : '교사용 대시보드'}
         </button>
       </section>
     </main>
@@ -5666,16 +5509,12 @@ function FinalReport({
   const investorType = submission?.investorType ?? buildFinalSubmissionReport({ nickname, mode, teamName, cash, deposit, depositInterestEarned, investedPrincipal, portfolio, assets, tradeLogs: reportTradeLogs, roundLogs: reportRoundLogs, roundResults: reportRoundResults, roundNotes: reportRoundNotes, roundReflections: reportRoundReflections, reflection: reportReflection, priceIndex, demandPullCumulative }).investorType;
   // Week 4 §2.2 Phase C — 명목 vs 실질 KPI (submission이 있으면 거기서 가져오고, 없으면 즉시 계산)
   const finalPriceIndex = submission?.priceIndex ?? priceIndex;
-  const finalDemandPullCumulative = submission?.demandPullCumulative ?? demandPullCumulative;
   const safePriceIndex = finalPriceIndex > 0 ? finalPriceIndex : 1;
   const cumulativeInflationPct = (safePriceIndex - 1) * 100;
   const nominalReturnPct = returnRate;
   const realNetWorth = totalAsset / safePriceIndex;
   const realReturnPct = investedPrincipal > 0 ? ((realNetWorth - investedPrincipal) / investedPrincipal) * 100 : 0;
   const inflationLossWon = Math.max(0, Math.round(totalAsset - realNetWorth));
-  const demandPullSharePct = (safePriceIndex - 1) > 0
-    ? Math.min(100, Math.max(0, (finalDemandPullCumulative / (safePriceIndex - 1)) * 100))
-    : 0;
   const sortedRoundLogs = useMemo(
     () => [...reportRoundLogs].sort((a, b) => a.round - b.round),
     [reportRoundLogs],
@@ -5746,8 +5585,8 @@ function FinalReport({
       <div className="report-section final-inflation-section" aria-label="명목 실질 비교">
         <h3>명목수익률 vs 실질수익률</h3>
         <p className="final-inflation-lead">
-          게임 기간 동안 누적된 물가지수는 <strong>{safePriceIndex.toFixed(3)}</strong> (+{cumulativeInflationPct.toFixed(1)}%)
-          {demandPullSharePct > 0 ? <> 이며, 이 중 약 <strong>{demandPullSharePct.toFixed(0)}%</strong> 가 학생들 수익 증가에 따른 <strong>수요견인</strong>에서 발생했습니다.</> : '입니다.'}
+          게임 기간 동안 누적된 물가지수는 <strong>{safePriceIndex.toFixed(3)}</strong> ({cumulativeInflationPct >= 0 ? '+' : ''}{cumulativeInflationPct.toFixed(1)}%)
+          입니다. 물가는 경기·공급·환율·금리 조건으로 계산하며 학생 투자수익률과 직접 연결하지 않습니다.
         </p>
         <div className="final-inflation-grid">
           <div className="final-inflation-bar">
@@ -5768,7 +5607,7 @@ function FinalReport({
                   <div className="bar-track"><div className={`bar-fill ${realReturnPct >= 0 ? 'pos' : 'neg'}`} style={{ width: w(realReturnPct) }}></div></div>
                   <div className="bar-label" style={{ marginTop: 8 }}>
                     <span>누적 인플레이션</span>
-                    <strong className="neutral">+{cumulativeInflationPct.toFixed(1)}%</strong>
+                    <strong className="neutral">{cumulativeInflationPct >= 0 ? '+' : ''}{cumulativeInflationPct.toFixed(1)}%</strong>
                   </div>
                   <div className="bar-track"><div className="bar-fill inflation" style={{ width: w(cumulativeInflationPct) }}></div></div>
                 </>
@@ -5779,9 +5618,7 @@ function FinalReport({
             <div><span>최종 순자산 (명목)</span><strong>{formatWon(totalAsset)}</strong></div>
             <div><span>실질 순자산 (구매력)</span><strong>{formatWon(Math.round(realNetWorth))}</strong></div>
             <div><span>인플레이션 손실</span><strong className="neg">{formatWon(inflationLossWon)}</strong></div>
-            <div title="전체 인플레이션 중 학생들 수익 증가가 만들어낸 비중. 클수록 다 같이 잘 벌어 물가가 가속됐다는 뜻.">
-              <span>수요견인 기여분</span><strong>{demandPullSharePct.toFixed(0)}%</strong>
-            </div>
+            <div><span>물가 결정</span><strong>경기·공급·환율·금리</strong></div>
           </div>
         </div>
         <p className="final-inflation-note">
@@ -6017,7 +5854,7 @@ function FinalReport({
             })}
           </div>
           <p className="reflection-timeline-help">
-            체크포인트 라운드(R4·R8·R12)에서 답한 학습 질문을 다시 봅니다. 명목/실질, 수요견인 인플레이션, 장기 자산 배분 회고 순서로 정리되어 있어요.
+            체크포인트 라운드(R4·R8·R12)에서 답한 학습 질문을 다시 봅니다. 명목/실질, 물가의 원인, 장기 자산 배분 회고 순서로 정리되어 있어요.
           </p>
         </details>
       ) : null}
@@ -6112,7 +5949,7 @@ const macroGuideItems = {
   priceIndex: {
     title: '물가지수',
     summary: '게임 시작 시점(1.000)을 기준으로 한 누적 인플레이션입니다. 매 분기(라운드) 종료 시점에 기본 1% + α 만큼 누적되며, 연 환산 약 4%로 한국의 고물가기와 비슷한 수준입니다.',
-    up: '오르면 화폐가치가 떨어져 명목수익률보다 실질수익률이 작아집니다. 다 같이 돈을 많이 벌수록 물가가 더 빨리 오를 수 있습니다(수요견인).',
+    up: '오르면 화폐가치가 떨어져 명목수익률보다 실질수익률이 작아집니다. 경기·공급·환율·금리가 물가를 바꾸며, 학생 투자수익률은 직접 반영하지 않습니다.',
     down: '내리면 화폐가치가 회복되지만, 게임에서는 최소 0.3%/분기까지만 떨어지고 디플레이션은 일어나지 않습니다.',
     examples: ['실질수익률', '명목수익률', '수요견인', '구매력'],
   },
@@ -6217,14 +6054,15 @@ function AssetLearningPanel({ asset }) {
     '전 재산을 넣었을 때 상장폐지나 급락을 버틸 수 있나?',
   ];
 
-  // Week 4 §2.2 — 종목 설명에 배당/이자 안내를 별도 박스로 노출 (CSS 누락 환경에서도 보이도록 inline-style)
+  // 주당배당금은 방 생성 시 고정하고 연간/분기 단위를 함께 공시한다.
+  // 종목 설명에 배당/이자 안내를 별도 박스로 노출 (CSS 누락 환경에서도 보이도록 inline-style)
   let incomeNote = null;
   if (asset.type === 'stock' && asset.dividendTier) {
     const tierLabel = { growth: '성장주', stable: '안정주', highYield: '고배당주' }[asset.dividendTier];
     if (asset.dividendTier === 'growth') {
-      incomeNote = `배당 성향: ${tierLabel}. 3·6·9·11라운드 종료 시점에도 배당 지급이 없고, 수익은 가격 변동(자본이득)만으로 발생합니다.`;
+      incomeNote = `배당 성향: ${tierLabel}. 매 라운드 종료 시점에도 배당 지급이 없고, 수익은 가격 변동(자본이득)만으로 발생합니다.`;
     } else {
-      incomeNote = `배당 성향: ${tierLabel}. 3·6·9·11라운드 마감 때 보유한 수량을 기준으로 배당이 지급되며, 주가는 1주당 배당금의 50%만큼 배당락이 적용됩니다.`;
+      incomeNote = `배당 성향: ${tierLabel}. 연 주당배당금 ${formatWon(asset.annualDividendPerShare)} · 1분기 기준 ${formatWon(quarterlyDividendPerShare(asset, 1))}. 매 라운드 마감 때 보유한 수량을 기준으로 배당이 지급되며, 주가는 1주당 배당금 전액만큼 배당락이 적용됩니다.`;
     }
   } else if (asset.type === 'bond' && asset.couponRate) {
     const coupon = Math.round(asset.faceValue * asset.couponRate);
@@ -6251,7 +6089,7 @@ function AssetLearningPanel({ asset }) {
           {asset.type === 'stock' && asset.dividendTier ? (
             <span
               className={`dividend-tier-badge tier-${asset.dividendTier}`}
-              title="3·6·9·11라운드 마감 보유 수량 기준 배당 지급, 배당락 50%"
+              title="매 라운드 마감 보유 수량 기준 배당 지급, 주당배당금 전액 배당락"
               style={{ marginTop: 4 }}
             >
               배당: {DIVIDEND_TIER_LABELS[asset.dividendTier]}
@@ -6377,19 +6215,20 @@ function AppHeader({ setView, joined, hostAuthenticated, hostId, onTeacherSignOu
       <button
         className="brand"
         type="button"
-        onClick={() => setView(joined ? 'student' : 'entry')}
+        onClick={() => guestTeacherRoute ? window.location.assign('/') : setView(joined ? 'student' : 'entry')}
         aria-label={joined ? '학생 화면으로 이동' : '첫 입장 화면으로 이동'}
       >
         <ChartNoAxesCombined size={26} aria-hidden="true" />
         <span>
           통장에 1억이 찍혔다.
-          <small>한 해 동안의 자산 일기</small>
+          <small>마켓 시티 · 모의 투자 수업</small>
         </span>
       </button>
-      {hostAuthenticated && !joined ? (
+      {hostAuthenticated && (!joined || !supabaseConfigured) ? (
         <div className="teacher-account-chip">
           <span>{hostId}</span>
-          <button type="button" onClick={onTeacherSignOut}>로그아웃</button>
+          {!supabaseConfigured && joined ? <><button type="button" onClick={() => setView('host')}>교사 연습 화면</button><button type="button" onClick={() => setView('student')}>학생 연습 화면</button></> : null}
+          <button type="button" onClick={onTeacherSignOut}>{guestTeacherRoute ? '게스트 로그아웃' : '로그아웃'}</button>
         </div>
       ) : null}
     </header>
@@ -7035,6 +6874,7 @@ function HostSetupView({
   expiresAt,
   roomExpired,
   syncStatus,
+  marketControls,
   onCreateRoom,
   onGameStart,
   onRoomModeChange,
@@ -7047,8 +6887,10 @@ function HostSetupView({
       <main className="auth-screen">
         <section className="auth-card">
           <p className="eyebrow">교사용 방 관리</p>
-          <h1>{hostId} 계정의 새 수업을 준비합니다.</h1>
-          <p className="help-text">현재 유지 중인 방이 없습니다. 새 방을 만들면 이 계정 전용 PIN과 시장 데이터가 생성됩니다.</p>
+          <h1>{guestTeacherRoute ? '게스트 수업 방 만들기' : `${hostId} 계정의 새 수업을 준비합니다.`}</h1>
+          <p className="help-text">{guestTeacherRoute
+            ? '방을 만들면 학생에게 보여 줄 QR과 6자리 PIN이 생깁니다. 24시간 동안 같은 브라우저에서 방을 다시 열 수 있습니다.'
+            : '현재 유지 중인 방이 없습니다. 새 방을 만들면 이 계정 전용 PIN과 시장 데이터가 생성됩니다.'}</p>
           <button className="command primary wide" type="button" onClick={onCreateRoom}>
             <Radio size={19} aria-hidden="true" />
             새 수업 방 만들기
@@ -7060,7 +6902,7 @@ function HostSetupView({
   }
 
   return (
-    <main className="host-layout setup-mode">
+    <main className="host-layout setup-mode city-host">
       <section className="host-main">
         <div className="section-title">
           <div>
@@ -7073,6 +6915,8 @@ function HostSetupView({
           </div>
         </div>
 
+        {marketControls}
+        <CityLessonPath phase="setup" started={false} />
         <section className="room-setup-panel" aria-label="방 설정">
           <div className="setup-header">
             <div>
@@ -7178,7 +7022,7 @@ function HostSetupView({
                     <strong>×{economicSeed.triggerSensitivity.toFixed(2)}</strong>
                   </div>
                   {/* Week 4 §2.2 — 시드 D · 인플레이션 민감도 */}
-                  <div title="이 방의 물가는 같은 충격(수요견인·이슈·거시)에 ×N배 더 민감하게 반응합니다.">
+                  <div title="이 방의 물가는 같은 충격(경기·공급·환율·금리)에 ×N배 더 민감하게 반응합니다.">
                     <span>인플레이션 민감도</span>
                     <strong>×{(economicSeed.inflationSensitivity ?? 1.0).toFixed(2)}</strong>
                   </div>
@@ -7311,6 +7155,7 @@ function HostView({
   resetDialogOpen,
   resetPassword,
   resetError,
+  marketControls,
   onCreateRoom,
   onGameStart,
   onRoomModeChange,
@@ -7386,6 +7231,7 @@ function HostView({
   const [hostAssetTypeFilter, setHostAssetTypeFilter] = useState('all');
   const [hostAssetSortMode, setHostAssetSortMode] = useState('default');
   const [hostAssetThemeFilter, setHostAssetThemeFilter] = useState('all');
+  const [issueSearch, setIssueSearch] = useState('');
   const [eventCategory, setEventCategory] = useState('all');
   const visibleHostAssets = useMemo(
     () => getVisibleAssets(assets, {
@@ -7395,9 +7241,14 @@ function HostView({
     }),
     [assets, hostAssetSortMode, hostAssetThemeFilter, hostAssetTypeFilter],
   );
-  const filteredScenarioEvents = eventCategory === 'all'
-    ? scenarioEvents
-    : scenarioEvents.filter((event) => getEventCategory(event) === eventCategory);
+  const query = issueSearch.trim().toLowerCase();
+  const filteredScenarioEvents = scenarioEvents.filter((event) => {
+    if (eventCategory !== 'all' && getEventCategory(event) !== eventCategory) return false;
+    return [event.title, event.principle, ...event.issueOptions.map((issue) => issue.title)]
+      .some((text) => text?.toLowerCase().includes(query));
+  });
+  const issueKeys = new Set(marketRoundEvents.map(getEventTemplateKey));
+  const conflicts = eventConflictGroups.filter(({ sides }) => sides.filter((side) => side.some((id) => issueKeys.has(id))).length > 1);
 
   if (!gameStarted) {
     return (
@@ -7414,6 +7265,7 @@ function HostView({
         expiresAt={expiresAt}
         roomExpired={roomExpired}
         syncStatus={syncStatus}
+        marketControls={marketControls}
         onCreateRoom={onCreateRoom}
         onGameStart={onGameStart}
         onRoomModeChange={onRoomModeChange}
@@ -7425,78 +7277,68 @@ function HostView({
   }
 
   return (
-    <main className="host-layout">
+    <main className="host-layout city-host">
       <section className="host-main">
         <div className="section-title">
           <div>
-            <p className="eyebrow">교사용 PC 대시보드</p>
+            <p className="eyebrow">교사 컨트롤</p>
             <h1>방 {roomPin}</h1>
           </div>
           <div className="status-pill">
             <Radio size={17} aria-hidden="true" />
-            {isPaused ? '일시 정지' : phaseLabels[phase]}
+            {phase === 'ended' ? '수업 종료' : isPaused ? '일시 정지' : phaseLabels[phase]}
           </div>
         </div>
 
         <RoomExpiryNotice roomPin={roomPin} expiresAt={expiresAt} expired={roomExpired} canCreateRoom={phase === 'ended' || roomExpired} onCreateRoom={onCreateRoom} />
-        <JoinQrCard roomPin={roomPin} />
 
-        <div className="control-strip">
+        {marketControls}
+        <CityLessonPath phase={phase} final={finalRoundClosed} />
+        <section className="city-teacher-action" aria-label="현재 수업 단계 조작">
           <div className="round-meter">
-            <span>Round</span>
-            <strong>{round}</strong>
-            <small>/ {totalRounds} 분기</small>
+            <span>현재 라운드</span><strong>{round}</strong><small>/ {totalRounds} 분기</small>
           </div>
-          {phase === 'ended' ? (
-            <button className="command primary" type="button" onClick={onCreateRoom}>
-              <Radio size={19} aria-hidden="true" />
-              새 게임 시작
-            </button>
-          ) : null}
-          <button className="command primary" type="button" onClick={onGameStart} disabled={roomExpired || gameStarted || phase !== 'setup'}>
-            <Play size={19} aria-hidden="true" />
-            게임 시작
-          </button>
-          <button className="command primary" type="button" onClick={onStartRound} disabled={roomExpired || !gameStarted || phase !== 'setup'}>
-            <Play size={19} aria-hidden="true" />
-            라운드 시작
-          </button>
-          <button className="command secondary" type="button" onClick={onStartWithRandomIssues} disabled={roomExpired || !gameStarted || phase !== 'setup'}>
-            <Shuffle size={19} aria-hidden="true" />
-            랜덤 이슈 3개로 장 시작
-          </button>
-          {corporateRiskEnabled ? (
-            <button className="command secondary" type="button" onClick={onStartWithRandomIssuesAndCorporateRisk} disabled={roomExpired || !gameStarted || phase !== 'setup'}>
-              <CircleAlert size={19} aria-hidden="true" />
-              랜덤 이슈 3개 + 기업 리스크
-            </button>
-          ) : null}
-          <button className="command primary" type="button" onClick={onCloseRound} disabled={roomExpired || phase !== 'open' || roundClosing}>
-            <Activity size={19} aria-hidden="true" />
-            {roundClosing ? '마감 처리 중' : '장 마감'}
-          </button>
-          <button className="command secondary" type="button" onClick={onNextRound} disabled={roomExpired || phase !== 'closed' || round >= totalRounds}>
-            <ChevronRight size={19} aria-hidden="true" />
-            다음 라운드 준비
-          </button>
-          {finalRoundClosed ? (
-            <button className="command secondary" type="button" onClick={onOpenFinalResults}>
-              <Trophy size={19} aria-hidden="true" />
-              최종 결과 보기
-            </button>
-          ) : null}
-          <button className="command secondary" type="button" onClick={onTogglePause}>
-            {isPaused ? <Play size={19} aria-hidden="true" /> : <Pause size={19} aria-hidden="true" />}
-            {isPaused ? '재개' : '일시 정지'}
-          </button>
-          <button className="command danger" type="button" onClick={onEndGame} disabled={!canEndGame}>
-            게임 종료
-          </button>
-          <button className="command danger" type="button" onClick={onRequestReset}>
-            <RotateCcw size={19} aria-hidden="true" />
-            초기화
-          </button>
-        </div>
+          <div className="city-teacher-actions">
+            {phase === 'setup' && (
+              <button className="command primary" type="button" onClick={onStartRound} disabled={roomExpired || isPaused}>
+                <Play size={19} aria-hidden="true" />{marketRoundEvents.length || corporateRiskEvents.length ? '뉴스 공개하고 라운드 시작' : '라운드 시작'}
+              </button>
+            )}
+            {['open', 'closing'].includes(phase) && (
+              <button className="command primary" type="button" onClick={onCloseRound} disabled={roomExpired || roundClosing}>
+                <Activity size={19} aria-hidden="true" />{roundClosing ? '마감 처리 중' : phase === 'closing' ? '정산 다시 시도' : '장 마감'}
+              </button>
+            )}
+            {phase === 'open' && (
+              <button className="command secondary" type="button" onClick={onTogglePause} disabled={roomExpired}>
+                {isPaused ? <Play size={19} aria-hidden="true" /> : <Pause size={19} aria-hidden="true" />}{isPaused ? '재개' : '일시 정지'}
+              </button>
+            )}
+            {phase === 'closed' && !finalRoundClosed && (
+              <button className="command primary" type="button" onClick={onNextRound} disabled={roomExpired}>
+                <ChevronRight size={19} aria-hidden="true" />다음 라운드 준비
+              </button>
+            )}
+            {(finalRoundClosed || phase === 'ended') && (
+              <button className="command secondary" type="button" onClick={onOpenFinalResults}><Trophy size={19} aria-hidden="true" />최종 결과 보기</button>
+            )}
+            {finalRoundClosed && (
+              <button className="command danger" type="button" onClick={onEndGame} disabled={!canEndGame}>게임 종료</button>
+            )}
+            {phase === 'ended' && (
+              <button className="command primary" type="button" onClick={onCreateRoom}><Radio size={19} aria-hidden="true" />새 게임 시작</button>
+            )}
+            {phase === 'setup' && isPaused && (
+              <button className="command secondary" type="button" onClick={onTogglePause}><Play size={19} aria-hidden="true" />재개</button>
+            )}
+            <details className="city-more-actions">
+              <summary>수업 관리</summary>
+              {phase === 'setup' && <button className="command secondary" type="button" onClick={onStartWithRandomIssues} disabled={roomExpired || isPaused}><Shuffle size={18} aria-hidden="true" />랜덤 이슈 3개로 장 시작</button>}
+              {phase === 'setup' && corporateRiskEnabled && <button className="command secondary" type="button" onClick={onStartWithRandomIssuesAndCorporateRisk} disabled={roomExpired || isPaused}>랜덤 이슈 3개 + 기업 리스크</button>}
+              <button className="command danger" type="button" onClick={onRequestReset}><RotateCcw size={18} aria-hidden="true" />초기화</button>
+            </details>
+          </div>
+        </section>
 
         <EndGameFlowPanel
           finalRoundClosed={finalRoundClosed}
@@ -7566,41 +7408,7 @@ function HostView({
           </section>
         ) : null}
 
-        <section className="macro-panel" aria-label="거시 지표">
-          <div>
-            <Landmark size={20} aria-hidden="true" />
-            <span>기준금리</span>
-            <strong>{baseRate.toFixed(1)}%</strong>
-          </div>
-          {/* Week 4 §2.2 — 물가지수 카드 (기준금리 다음 위치) */}
-          <div title="게임 시작 시점을 1.000으로 한 누적 인플레이션. 분기당 2% + α 누적, 우상향.">
-            <TrendingUp size={20} aria-hidden="true" />
-            <span>물가지수</span>
-            <strong>{priceIndex.toFixed(3)} <em style={{ fontStyle: 'normal', fontSize: '0.85em', color: '#92400e' }}>(+{((priceIndex - 1) * 100).toFixed(1)}%)</em></strong>
-          </div>
-          <div>
-            <PiggyBank size={20} aria-hidden="true" />
-            <span>예금금리</span>
-            <strong>{getDepositRate(baseRate).toFixed(1)}%</strong>
-          </div>
-          <div>
-            <Building2 size={20} aria-hidden="true" />
-            <span>부동산지수</span>
-            <strong>{formatWon(propertyIndex)}</strong>
-          </div>
-          <div>
-            <Globe2 size={20} aria-hidden="true" />
-            <span>원/달러 환율</span>
-            <strong>{exchangeRate.toLocaleString('ko-KR')}원</strong>
-          </div>
-          <div>
-            <Activity size={20} aria-hidden="true" />
-            <span>실업률</span>
-            <strong>{unemploymentRate.toFixed(1)}%</strong>
-          </div>
-        </section>
-
-        <section className="event-panel" aria-labelledby="event-heading">
+        <section className="event-panel city-issue-panel" aria-labelledby="event-heading">
           <div className="panel-heading split">
             <div>
               <Megaphone size={22} aria-hidden="true" />
@@ -7651,7 +7459,11 @@ function HostView({
               ))}
             </div>
           ) : null}
-          <div className="event-filter-bar" aria-label="이슈 카테고리 선택">
+          {conflicts.length > 0 && phase === 'setup' && <p className="teacher-hint warning" role="status">상충 이슈 · {conflicts.map(({ label }) => label).join(' / ')}</p>}
+          {phase === 'setup' && <label className="issue-input">이슈 검색
+            <input type="search" value={issueSearch} onChange={(event) => setIssueSearch(event.target.value)} placeholder="금리, 원유, 반도체…" />
+          </label>}
+          {phase === 'setup' && <><div className="event-filter-bar" aria-label="이슈 카테고리 선택">
             {Object.entries(eventCategoryLabels).map(([key, label]) => (
               <button className={eventCategory === key ? 'active' : ''} type="button" key={key} onClick={() => setEventCategory(key)}>
                 {label}
@@ -7667,7 +7479,8 @@ function HostView({
           </div>
           <div className="event-grid">
             {filteredScenarioEvents.map((event) => (
-              <article className="event-button" key={event.id}>
+              <article className="event-button city-issue-card" key={event.id}>
+                <CityAssetArt art={event.id === 'green-subsidy' ? 'solar' : ({ commodity: 'oil', tech: 'chip', macro: 'gold' })[getEventCategory(event)]} />
                 <strong>{event.title}</strong>
                 <em className="friendly-term">{getSimpleExplanation(event)}</em>
                 <NewsArticlePreview event={event} />
@@ -7685,6 +7498,8 @@ function HostView({
               </article>
             ))}
           </div>
+          {!filteredScenarioEvents.length && <p className="empty-note">검색 조건에 맞는 이슈가 없습니다.</p>}
+          </>}
         </section>
 
         {corporateRiskEnabled ? (
@@ -7702,6 +7517,40 @@ function HostView({
             roomExpired={roomExpired}
           />
         ) : null}
+
+        <section className="macro-panel" aria-label="거시 지표">
+          <div>
+            <Landmark size={20} aria-hidden="true" />
+            <span>기준금리</span>
+            <strong>{baseRate.toFixed(1)}%</strong>
+          </div>
+          {/* Week 4 §2.2 — 물가지수 카드 (기준금리 다음 위치) */}
+          <div title="게임 시작 시점을 1.000으로 한 누적 인플레이션. 경기·공급·환율·금리에 따라 오르거나 내릴 수 있습니다.">
+            <TrendingUp size={20} aria-hidden="true" />
+            <span>물가지수</span>
+            <strong>{priceIndex.toFixed(3)} <em style={{ fontStyle: 'normal', fontSize: '0.85em', color: '#92400e' }}>(+{((priceIndex - 1) * 100).toFixed(1)}%)</em></strong>
+          </div>
+          <div>
+            <PiggyBank size={20} aria-hidden="true" />
+            <span>예금금리</span>
+            <strong>{getDepositRate(baseRate).toFixed(1)}%</strong>
+          </div>
+          <div>
+            <Building2 size={20} aria-hidden="true" />
+            <span>부동산지수</span>
+            <strong>{formatWon(propertyIndex)}</strong>
+          </div>
+          <div>
+            <Globe2 size={20} aria-hidden="true" />
+            <span>원/달러 환율</span>
+            <strong>{exchangeRate.toLocaleString('ko-KR')}원</strong>
+          </div>
+          <div>
+            <Activity size={20} aria-hidden="true" />
+            <span>실업률</span>
+            <strong>{unemploymentRate.toFixed(1)}%</strong>
+          </div>
+        </section>
 
         {/* Week 4 §2.4 — 거시 경보(트리거)는 이슈와 분리된 별도 배너로 노출 */}
         <MacroAlertBanner alerts={activeMacroAlerts} />
@@ -7842,6 +7691,7 @@ function HostView({
       </section>
 
       <aside className="host-sidebar">
+        <JoinQrCard roomPin={roomPin} />
         <TeacherRankingPanel players={rankingPlayers} submissions={submissions} activeStudent={activeStudent} gameFinished={gameFinished} />
 
         <section className="news-panel">
@@ -7964,6 +7814,8 @@ function StudentView({
   latestRoundSummary,
   gameFinished,
   gameStarted,
+  isPaused,
+  roundDepositRate,
   submittedReport,
   nickname,
   setNickname,
@@ -8007,11 +7859,11 @@ function StudentView({
   // Week 4 §3.5 사전 작업 — 정보보드/거래보드 탭 분리 (localStorage에 마지막 선택 탭 저장)
   const [activeTab, setActiveTab] = useState(() => {
     try {
-      if (typeof window === 'undefined') return 'info';
+      if (typeof window === 'undefined') return 'trade';
       const saved = window.localStorage.getItem('studentDashboardTab');
-      return saved === 'trade' ? 'trade' : 'info';
+      return saved === 'info' ? 'info' : 'trade';
     } catch {
-      return 'info';
+      return 'trade';
     }
   });
   useEffect(() => {
@@ -8023,6 +7875,18 @@ function StudentView({
       /* localStorage 비활성 환경 무시 */
     }
   }, [activeTab]);
+
+  const ticketRef = useRef(null);
+  const searchRef = useRef(null);
+  const [orderSide, setOrderSide] = useState('buy');
+  const [assetSearch, setAssetSearch] = useState('');
+
+  function openOrder(assetId, side = 'buy') {
+    setSelectedAssetId(assetId);
+    setOrderSide(side);
+    ticketRef.current?.scrollIntoView({ block: 'nearest' });
+    ticketRef.current?.focus({ preventScroll: true });
+  }
 
   const [studentAssetTypeFilter, setStudentAssetTypeFilter] = useState('all');
   const [studentAssetSortMode, setStudentAssetSortMode] = useState('default');
@@ -8064,10 +7928,23 @@ function StudentView({
   const returnRate = gameStarted ? getInvestmentReturnRate(totalAsset, investedPrincipal) : 0;
   const selectedShares = portfolio[selectedAsset.id] ?? 0;
   const selectedHoldingValue = selectedShares * selectedAsset.price;
-  const depositRate = getDepositRate(baseRate);
+  const orderAmount = Number(String(tradeAmount).replace(/[^\d]/g, '')) || 0;
+  const orderShares = selectedAsset.price > 0
+    ? orderSide === 'buy'
+      ? Math.floor(Math.min(orderAmount, cash) / (selectedAsset.price * (1 + TRADE_FEE_RATE)))
+      : Math.min(selectedShares, Math.floor(orderAmount / selectedAsset.price))
+    : 0;
+  const orderGross = orderShares * selectedAsset.price;
+  const orderFee = Math.round(orderGross * TRADE_FEE_RATE);
+  const orderTax = orderSide === 'sell' ? Math.round(orderGross * TRADE_TAX_RATE) : 0;
+  const orderNet = orderSide === 'buy' ? orderGross + orderFee : orderGross - orderFee - orderTax;
+  const searchedAssets = visibleStudentAssets.filter((asset) =>
+    `${asset.name} ${asset.sector}`.toLowerCase().includes(assetSearch.trim().toLowerCase()),
+  );
+  const depositRate = roundDepositRate ?? getDepositRate(baseRate);
   const nextInterest = deposit * (depositRate / 100 / 4);
-  const canTradeStocks = gameStarted && phase === 'open' && !gameFinished;
-  const canMoveDeposit = gameStarted && !gameFinished;
+  const canTradeStocks = gameStarted && phase === 'open' && !gameFinished && !isPaused;
+  const canMoveDeposit = gameStarted && !gameFinished && !isPaused && phase !== 'closing';
   const teamMode = roomMode === 'team';
   const teamTradeLockedByOther = teamMode && activeTeam?.tradeHolder && !teamTradeAllowed;
   const canUseAccount = !teamMode || (teamTradeAllowed && !activeTeam?.bankrupt);
@@ -8079,7 +7956,7 @@ function StudentView({
         <section className="phone-frame join-card">
           <div className="mobile-notch" />
           <p className="eyebrow">학생 입장</p>
-          <h1>PIN, 학번, 이름을 입력하세요.</h1>
+          <h1>PIN, 학급 번호, 수업용 이름을 입력하세요.</h1>
           <label>
             방 PIN
             <input
@@ -8101,8 +7978,8 @@ function StudentView({
             <input value={studentNumber} onChange={(event) => setStudentNumber(event.target.value.replace(/[^\d]/g, '').slice(0, 2))} inputMode="numeric" placeholder="1~40" aria-label="학급 번호" />
           </label>
           <label>
-            이름
-            <input value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="예: 김지민" aria-label="이름" />
+            수업용 이름(별칭)
+            <input value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="예: 새싹" aria-label="수업용 이름(별칭)" />
           </label>
           <label>
             개인 비밀번호
@@ -8134,23 +8011,23 @@ function StudentView({
             </div>
           ) : null}
           {studentJoinError ? <p className="auth-error">{studentJoinError}</p> : null}
-          <button className="command primary wide" type="button" onClick={onJoin} disabled={!/^[0-9]{6}$/.test(roomPin) || !nickname.trim() || !studentNumber || !/^[0-9]{6}$/.test(studentPasscode) || roomFull}>
+          <button className="command primary wide" type="button" onClick={onJoin} disabled={!/^[0-9]{6}$/.test(roomPin) || !nickname.trim() || !studentNumber || !/^[0-9]{6}$/.test(studentPasscode)}>
             <LogIn size={19} aria-hidden="true" />
-            {roomFull ? '정원 마감' : '입장하기'}
+            {roomFull ? '기존 자리로 재입장' : '입장하기'}
           </button>
-          <p className="help-text">같은 학번은 먼저 등록한 이름과 개인 비밀번호가 맞을 때만 재입장할 수 있습니다. 다른 기기에서 접속 중이면 잠시 후 다시 시도하세요.</p>
+          <p className="help-text">다시 들어올 때는 같은 학급 번호와 개인 비밀번호를 입력하세요. 처음 등록한 별칭과 투자 기록이 이어집니다. 다른 기기에서 접속 중이면 기존 화면을 닫고 잠시 뒤 시도하세요.</p>
         </section>
       </main>
     );
   }
 
   return (
-    <main className="student-shell">
+    <main className="student-shell city-student">
       <section className="phone-frame trading-app">
         <div className="mobile-notch" />
         <header className="mobile-header">
           <div>
-            <span>Round {round} · {phaseLabels[phase]}</span>
+            <span>Round {round} · {isPaused ? '수업 일시 정지' : phaseLabels[phase]}</span>
             <strong>{getStudentDisplayName(studentNumber, nickname)}</strong>
           </div>
           <div className="pin-badge">{roomPin}</div>
@@ -8188,7 +8065,7 @@ function StudentView({
               </p>
             </div>
             <div className="team-trade-actions">
-              <button className="command primary" type="button" onClick={onClaimTeamTrade} disabled={!gameStarted || gameFinished || activeTeam?.bankrupt || teamTradeAllowed || Boolean(activeTeam?.tradeHolder)}>
+              <button className="command primary" type="button" onClick={onClaimTeamTrade} disabled={!gameStarted || isPaused || phase === 'closing' || tradePending || gameFinished || activeTeam?.bankrupt || teamTradeAllowed || Boolean(activeTeam?.tradeHolder)}>
                 거래권 잡기
               </button>
               <button className="command secondary" type="button" onClick={onReleaseTeamTrade} disabled={!teamTradeAllowed}>
@@ -8208,7 +8085,7 @@ function StudentView({
               className={activeTab === 'info' ? 'student-tab active' : 'student-tab'}
               onClick={() => setActiveTab('info')}
             >
-              정보보드
+              뉴스·계좌
             </button>
             <button
               role="tab"
@@ -8217,7 +8094,7 @@ function StudentView({
               className={activeTab === 'trade' ? 'student-tab active' : 'student-tab'}
               onClick={() => setActiveTab('trade')}
             >
-              거래보드
+              시장·주문
             </button>
           </nav>
         ) : null}
@@ -8252,6 +8129,7 @@ function StudentView({
         {/* Week 4 §2.4 — 거시 경보 배너 */}
         <MacroAlertBanner alerts={activeMacroAlerts} compact />
         <MacroTriggerPanel alertsByRound={macroAlertsByRound} activeAlerts={activeMacroAlerts} compact />
+        <p className="help-text">뉴스 공개 시 발생 가능성이 가격에 먼저 반영됩니다. 장 마감에는 실제 결과와 기대의 차이를 확인합니다.</p>
         <IssueTicker events={currentRoundEvents} phase={phase} compact />
         {corporateRiskEnabled ? <CorporateRiskTicker events={corporateRiskEvents} assets={assets} phase={phase} compact /> : null}
         {/* Week 4 §2.2 Phase B — 인플레이션 체크포인트 카드 (R4·R8·R12 종료 시) */}
@@ -8259,7 +8137,7 @@ function StudentView({
           <InflationCheckpointCard
             round={round}
             totalAsset={totalAsset}
-            investedPrincipal={getInvestedPrincipal({ gameStarted, round, phase: 'closed', memberCount: 1 })}
+            investedPrincipal={investedPrincipal}
             priceIndex={priceIndex}
             aggregateReturn={latestRoundSummary?.aggregateReturn}
             totalRounds={totalRounds}
@@ -8289,7 +8167,7 @@ function StudentView({
                 <section className="deposit-ticket" aria-labelledby="deposit-heading">
           <div>
             <h2 id="deposit-heading">보통예금 (자유입출금)</h2>
-            <span>분기 복리 적용 · 다음 라운드 예상 이자 {formatWon(nextInterest)}</span>
+            <span>분기 복리 적용 · {phase === 'open' ? '이번 분기' : '다음 분기'} 예상 이자 {formatWon(nextInterest)}</span>
           </div>
           <label>
             예금 금액
@@ -8310,10 +8188,10 @@ function StudentView({
             </button>
           </div>
           <div className="trade-actions compact">
-            <button className="save" type="button" onClick={onDeposit} disabled={!canMoveDeposit || !canUseAccount}>
+            <button className="save" type="button" onClick={onDeposit} disabled={!canMoveDeposit || !canUseAccount || tradePending}>
               {teamMode && !canUseAccount ? tradeDisabledReason : '예금하기'}
             </button>
-            <button className="withdraw" type="button" onClick={onWithdrawDeposit} disabled={!canMoveDeposit || !canUseAccount}>
+            <button className="withdraw" type="button" onClick={onWithdrawDeposit} disabled={!canMoveDeposit || !canUseAccount || tradePending}>
               {teamMode && !canUseAccount ? tradeDisabledReason : '해지하기'}
             </button>
           </div>
@@ -8440,16 +8318,12 @@ function StudentView({
           </div>
         </div>
 
-                <HoldingsDashboard
-          portfolio={portfolio}
-          assets={assets}
-          onSelectAsset={setSelectedAssetId}
-          onSetTradeAmount={setTradeAmount}
-        />
-
-                <PortfolioDonut cash={cash} deposit={deposit} portfolio={portfolio} assets={assets} />
-
-                <section className="mobile-stock-list" aria-label="투자 상품 목록">
+        <div className="city-trading-layout">
+        <section className="mobile-stock-list city-stock-list" aria-label="투자 상품 목록">
+          <h2>투자 상품</h2>
+          <label className="city-search">종목 검색
+            <input type="search" ref={searchRef} value={assetSearch} onChange={(event) => setAssetSearch(event.target.value)} placeholder="종목 이름 또는 산업" />
+          </label>
           <AssetListControls
             typeFilter={studentAssetTypeFilter}
             onTypeFilterChange={handleStudentAssetTypeFilterChange}
@@ -8457,14 +8331,14 @@ function StudentView({
             onSortModeChange={handleStudentAssetSortModeChange}
             themeFilter={studentAssetThemeFilter}
             onThemeFilterChange={handleStudentAssetThemeFilterChange}
-            visibleCount={visibleStudentAssets.length}
+            visibleCount={searchedAssets.length}
             compact
           />
-          {visibleStudentAssets.map((asset) => {
+          {searchedAssets.map((asset) => {
             const change = getChange(asset);
             return (
-              <button className={selectedAssetId === asset.id ? 'selected' : ''} type="button" key={asset.id} onClick={() => setSelectedAssetId(asset.id)}>
-                <span style={{ background: asset.color }} />
+              <button className={selectedAssetId === asset.id ? 'selected' : ''} type="button" key={asset.id} aria-pressed={selectedAsset.id === asset.id} onClick={() => openOrder(asset.id)}>
+                <CityAssetArt id={asset.id} />
                 <strong>{asset.name}</strong>
                 <small>{asset.country} · {getPrimaryThemeLabel(asset)}</small>
                 <small>{formatAssetPrice(asset)}</small>
@@ -8472,15 +8346,16 @@ function StudentView({
               </button>
             );
           })}
-          {!visibleStudentAssets.length ? <p className="empty-note">조건에 맞는 투자 상품이 없습니다.</p> : null}
+          {!searchedAssets.length ? <p className="empty-note">조건에 맞는 투자 상품이 없습니다.</p> : null}
         </section>
 
-                <AssetLearningPanel asset={selectedAsset} />
-
-                <section className="trade-ticket" aria-labelledby="trade-heading">
+                <section className="trade-ticket city-ticket" aria-labelledby="trade-heading" ref={ticketRef} tabIndex={-1}>
           <div className="ticket-head">
+            <CityAssetArt id={selectedAsset.id} />
             <div>
+              <span>바로 주문</span>
               <h2 id="trade-heading">{selectedAsset.name}</h2>
+              <strong className="city-ticket-price">{formatAssetPrice(selectedAsset)}</strong>
               <span>{selectedAsset.country} · {assetTypeLabels[selectedAsset.type]} · {selectedAsset.sector} · 보유 {selectedShares.toLocaleString('ko-KR')}주</span>
               {selectedAsset.type === 'bond' && selectedAsset.couponRate ? (
                 <span className="bond-coupon-note">
@@ -8489,7 +8364,7 @@ function StudentView({
                 </span>
               ) : null}
               {selectedAsset.type === 'stock' && selectedAsset.dividendTier ? (
-                <span className={`dividend-tier-badge tier-${selectedAsset.dividendTier}`} title="3·6·9·11라운드 마감 보유 수량 기준 배당 지급, 배당락 50%">
+                <span className={`dividend-tier-badge tier-${selectedAsset.dividendTier}`} title="매 라운드 마감 보유 수량 기준 배당 지급, 주당배당금 전액 배당락">
                   배당: {DIVIDEND_TIER_LABELS[selectedAsset.dividendTier]}
                 </span>
               ) : null}
@@ -8506,6 +8381,48 @@ function StudentView({
             <Sparkline history={selectedAsset.history} color={selectedAsset.color} />
           </div>
 
+          <button className="command secondary city-order-return" type="button" onClick={() => searchRef.current?.focus()}>종목 목록으로</button>
+          <div className="city-switch" aria-label="주문 유형">
+            <button type="button" aria-pressed={orderSide === 'buy'} onClick={() => setOrderSide('buy')}>매수</button>
+            <button type="button" aria-pressed={orderSide === 'sell'} onClick={() => setOrderSide('sell')}>매도</button>
+          </div>
+          <label>
+            주문 금액
+            <input
+              value={tradeAmount}
+              onChange={(event) => setTradeAmount(event.target.value)}
+              inputMode="numeric"
+              aria-label="주문 금액"
+            />
+          </label>
+
+          <div className="quick-actions">
+            <button type="button" onClick={() => setTradeAmount(String(Math.floor(cash / 2)))}>
+              현금 1/2
+            </button>
+            <button type="button" onClick={() => setTradeAmount(String(cash))}>
+              현금 전액
+            </button>
+            <button type="button" onClick={() => setTradeAmount(String(Math.floor(selectedHoldingValue / 2)))}>
+              보유 1/2
+            </button>
+            <button type="button" onClick={() => setTradeAmount(String(selectedHoldingValue))}>
+              보유 전량
+            </button>
+          </div>
+
+          <dl className="city-order-total">
+            <div><dt>예상 수량</dt><dd>{orderShares.toLocaleString('ko-KR')}주</dd></div>
+            <div><dt>수수료{orderSide === 'sell' ? '·게임 거래세' : ''}</dt><dd>{formatWon(orderFee + orderTax)}</dd></div>
+            <div><dt>{orderSide === 'buy' ? '예상 결제액' : '예상 입금액'}</dt><dd>{formatWon(orderNet)}</dd></div>
+          </dl>
+          <div className="trade-actions city-submit">
+            <button className={orderSide} type="button" onClick={orderSide === 'buy' ? onBuy : onSell} disabled={!canTradeStocks || selectedAsset.delisted || !canUseAccount || tradePending || !orderShares}>
+              {tradePending ? '처리 중' : isPaused ? '수업 일시 정지' : phase !== 'open' ? '장 시작 대기' : selectedAsset.delisted ? '거래중단' : teamMode && !canUseAccount ? tradeDisabledReason : orderSide === 'buy' ? '매수 주문' : '매도 주문'}
+            </button>
+          </div>
+          <details className="city-order-guide">
+            <summary>배당·이자 안내</summary>
           {/* Week 4 §2.3 — 거래 티켓 헤더 직하단에 이 종목의 배당/이자/없음 안내를 큰 박스로 항상 노출
               퍼센트 수치는 학생에게 노출하지 않고 성향만 표시 */}
           {(() => {
@@ -8513,9 +8430,9 @@ function StudentView({
             if (selectedAsset.type === 'stock' && selectedAsset.dividendTier) {
               const tierLabel = { growth: '성장주', stable: '안정주', highYield: '고배당주' }[selectedAsset.dividendTier];
               if (selectedAsset.dividendTier === 'growth') {
-                line = `이 종목은 ${tierLabel} — 3·6·9·11라운드에도 배당이 없습니다. 수익은 가격 변동(자본이득)만으로 발생.`;
+                line = `이 종목은 ${tierLabel} — 배당이 없습니다. 수익은 가격 변동(자본이득)만으로 발생.`;
               } else {
-                line = `이 종목은 ${tierLabel} — 3·6·9·11라운드 마감 때 보유한 수량으로 배당이 지급되며, 주가는 1주당 배당금의 50%만큼 내려갑니다.`;
+                line = `이 종목은 ${tierLabel} — 연 주당배당금 ${formatWon(selectedAsset.annualDividendPerShare)}, 이번 분기 ${formatWon(quarterlyDividendPerShare(selectedAsset, round))}. 매 라운드 마감 때 보유한 수량으로 배당이 지급되며, 주가는 1주당 배당금 전액만큼 내려갑니다.`;
               }
             } else if (selectedAsset.type === 'bond' && selectedAsset.couponRate) {
               const coupon = Math.round(selectedAsset.faceValue * selectedAsset.couponRate);
@@ -8546,7 +8463,7 @@ function StudentView({
 
           {/* Week 2 E — 다음 배당 라운드 안내 배너 */}
           {(() => {
-            const nextDividendRound = DIVIDEND_ROUNDS.find((r) => r >= round);
+            const nextDividendRound = DIVIDEND_ROUNDS.find((r) => r >= round && r <= totalRounds);
             if (!nextDividendRound || gameFinished) return null;
             const isToday = nextDividendRound === round;
             const distance = nextDividendRound - round;
@@ -8556,7 +8473,7 @@ function StudentView({
                 <span className="dividend-banner-text">
                   {isToday ? (
                     <>
-                      <strong>이번 라운드가 배당 지급일</strong>입니다. 장 마감 때 보유한 수량으로 배당이 입금되며, 1주당 배당금의 50%만큼 배당락도 함께 적용됩니다.
+                      <strong>이번 라운드가 배당 지급일</strong>입니다. 장 마감 때 보유한 수량으로 배당이 입금되며, 1주당 배당금 전액만큼 배당락도 함께 적용됩니다.
                     </>
                   ) : (
                     <>
@@ -8568,45 +8485,91 @@ function StudentView({
             );
           })()}
 
-          <label>
-            주문 금액
-            <input
-              value={tradeAmount}
-              onChange={(event) => setTradeAmount(event.target.value)}
-              inputMode="numeric"
-              aria-label="주문 금액"
-            />
-          </label>
-
-          <div className="quick-actions">
-            <button type="button" onClick={() => setTradeAmount(String(Math.floor(cash / 2)))}>
-              현금 1/2
-            </button>
-            <button type="button" onClick={() => setTradeAmount(String(cash))}>
-              현금 전액
-            </button>
-            <button type="button" onClick={() => setTradeAmount(String(Math.floor(selectedHoldingValue / 2)))}>
-              보유 1/2
-            </button>
-            <button type="button" onClick={() => setTradeAmount(String(selectedHoldingValue))}>
-              보유 전량
-            </button>
-          </div>
-
-          <div className="trade-actions">
-            <button className="buy" type="button" onClick={onBuy} disabled={!canTradeStocks || selectedAsset.delisted || !canUseAccount || tradePending}>
-              {tradePending ? '처리 중' : gameFinished ? '종료' : phase !== 'open' ? '장 시작 대기' : selectedAsset.delisted ? '거래중단' : teamMode && !canUseAccount ? tradeDisabledReason : '매수'}
-            </button>
-            <button className="sell" type="button" onClick={onSell} disabled={!canTradeStocks || selectedAsset.delisted || !canUseAccount || tradePending}>
-              {tradePending ? '처리 중' : phase !== 'open' && !gameFinished ? '장 시작 대기' : teamMode && !canUseAccount ? tradeDisabledReason : '매도'}
-            </button>
-          </div>
+          </details>
         </section>
+        </div>
+        <AssetLearningPanel asset={selectedAsset} />
+                <HoldingsDashboard
+          portfolio={portfolio}
+          assets={assets}
+          onSelectAsset={(id) => openOrder(id, 'sell')}
+          onSetTradeAmount={setTradeAmount}
+        />
+
+                <PortfolioDonut cash={cash} deposit={deposit} portfolio={portfolio} assets={assets} />
+
           </>
         ) : null}
       </section>
     </main>
   );
+}
+
+function resolveRoundScenario(events, outcomes, assets) {
+  const occurred = events.map((event, index) => ({ ...event, didApply: outcomes[index] }));
+  const conflicts = getConflictOutcomeMap(occurred.filter((event) => event.didApply));
+  const resolved = occurred.map((event) => ({
+    ...event, resolved: true, didApply: event.didApply && !conflicts[event.id]?.blocked,
+    outcomeType: event.didApply && !conflicts[event.id]?.blocked ? 'event' : 'failed',
+    conflictLabel: conflicts[event.id]?.label,
+    failureTitle: conflicts[event.id]?.blocked ? `${event.title} 상충 이슈로 영향 제한` : `${event.title} 무산 · 기대 재평가`,
+    failureDetail: '공개 시 가격에 포함됐던 기대를 실제 결과에 맞게 조정했습니다.',
+  }));
+  const counts = getAppliedEventTypeCounts(resolved);
+  return resolved.map((event) => {
+    const repeatedCount = counts[getEventKey(event)] ?? 0;
+    const repeatedVolatility = event.didApply && repeatedCount >= 2;
+    return {
+      ...event, repeatedCount, repeatedVolatility,
+      resolvedImpact: !event.didApply ? {} : repeatedVolatility
+        ? normalizeRepeatedEventImpact(event.impact, repeatedCount, assets)
+        : normalizeEventImpact(event.impact, assets),
+    };
+  });
+}
+
+function priceRoundScenario({ assets, events, alerts, baseline, economicSeed }) {
+  const allEvents = [...events, ...alerts];
+  const intensity = economicSeed?.issueIntensity ?? 1;
+  const scale = (impact) => Object.fromEntries(Object.entries(impact).map(([key, value]) => [key, value * intensity]));
+  const direct = clampQuarterlyImpactMap(scale(applySizeFactor(combineResolvedImpacts(allEvents), assets)), assets);
+  const macroMove = createMacroMove({
+    baseRate: baseline.startBaseRate, propertyIndex: baseline.startPropertyIndex,
+    exchangeRate: baseline.startExchangeRate, unemploymentRate: baseline.startUnemploymentRate,
+    randomMacroImpact: baseline.randomMacroImpact,
+    eventMacroImpact: scale(combineEventMacroImpacts(allEvents)),
+  });
+  const directIds = getDirectlyAffectedAssetIds(allEvents);
+  const macro = excludeDirectAssetMacroImpact(macroMove.assetImpact, directIds);
+  const financial = limitFinancialImpactAgainstDirect(getFinancialImpactMap(assets, macroMove, allEvents), direct, directIds);
+  const totalImpact = clampQuarterlyImpactMap(combineImpacts(direct, macro, financial), assets);
+  return { totalImpact, macroMove };
+}
+
+function expectedRoundPricing({ assets, events, alerts, baseline, economicSeed }) {
+  // At most 3 classroom issues + 1 corporate issue: enumerate all outcomes so
+  // conflicts/nonlinear caps are included in expectations, not applied twice.
+  if (events.length > 4) throw new Error('한 라운드의 시장·기업 이슈 한도를 확인하세요.');
+  const expectedImpact = {};
+  const expectedMacro = {};
+  let sample;
+  for (let mask = 0; mask < 2 ** events.length; mask += 1) {
+    const outcomes = events.map((_, index) => Boolean(mask & (1 << index)));
+    const probability = events.reduce((value, event, index) => {
+      const p = clampNumber(event.probability ?? DEFAULT_EVENT_PROBABILITY, 0, 1);
+      return value * (outcomes[index] ? p : 1 - p);
+    }, 1);
+    if (!probability) continue;
+    sample = priceRoundScenario({ assets, events: resolveRoundScenario(events, outcomes, assets), alerts, baseline, economicSeed });
+    for (const [key, value] of Object.entries(sample.totalImpact)) expectedImpact[key] = (expectedImpact[key] ?? 0) + probability * value;
+    for (const [key, value] of Object.entries(sample.macroMove)) {
+      if (typeof value === 'number') expectedMacro[key] = (expectedMacro[key] ?? 0) + probability * value;
+    }
+  }
+  const previewMacroMove = { ...sample.macroMove, ...expectedMacro };
+  for (const key of ['nextPropertyIndex', 'nextExchangeRate']) previewMacroMove[key] = Math.round(previewMacroMove[key]);
+  for (const key of ['nextBaseRate', 'nextUnemploymentRate']) previewMacroMove[key] = Number(previewMacroMove[key].toFixed(2));
+  return { expectedImpact, previewMacroMove };
 }
 
 export function App() {
@@ -8647,15 +8610,14 @@ export function App() {
   const [propertyIndex, setPropertyIndex] = useState(initialAssetBundle.propertyIndex);
   const [exchangeRate, setExchangeRate] = useState(INITIAL_EXCHANGE_RATE);
   const [unemploymentRate, setUnemploymentRate] = useState(INITIAL_UNEMPLOYMENT_RATE);
-  // Week 4 §2.2 — 물가지수 시스템 (분기당 2% 기본 + 수요견인/이슈/거시 α × 시드 D)
+  // 물가지수: 경기·공급·환율·금리 시차효과. 학생 투자수익률과 독립.
   const [priceIndex, setPriceIndex] = useState(INITIAL_PRICE_INDEX);
   // Week 4 §4.8 — 거시 시계열 차트용 라운드별 스냅샷
   const [macroTimeline, setMacroTimeline] = useState([]);
   // Week 4 §4.9 — 시드 D 일관성 검사용 초기값 보관
   const [initialSeedSensitivity, setInitialSeedSensitivity] = useState(null);
-  const [previousAggregateReturn, setPreviousAggregateReturn] = useState(0);
-  // Week 4 §2.2 Phase C — 누적 수요견인 인플레이션 (최종 보고서 KPI용)
-  //   라운드별 demandPullInflation을 누적해 "전체 인플레이션 중 학생들 수익 때문에 발생한 비중" 계산.
+  const [, setPreviousAggregateReturn] = useState(0);
+  // 이전 보고서의 저장 스키마와 호환하기 위한 필드. 개편 규칙에서는 0으로 유지한다.
   const [demandPullCumulative, setDemandPullCumulative] = useState(0);
   const [assets, setAssets] = useState(initialAssetBundle.assets);
   const [openMacroContext, setOpenMacroContext] = useState(null);
@@ -8668,8 +8630,9 @@ export function App() {
     { id: 'opening', round: 1, title: '수업 대기', detail: '교사가 게임 시작을 누르면 초기 자본 1억 원이 지급됩니다.' },
   ]);
   const [players, setPlayers] = useState([]);
-  const [nickname, setNickname] = useState('지민');
-  const [studentNumber, setStudentNumber] = useState('1');
+  const [previewPlayerCount, setPreviewPlayerCount] = useState(0);
+  const [nickname, setNickname] = useState(supabaseConfigured ? '' : '지민');
+  const [studentNumber, setStudentNumber] = useState(supabaseConfigured ? '' : '1');
   const [studentPasscode, setStudentPasscode] = useState('');
   const [studentJoinError, setStudentJoinError] = useState('');
   const [studentPasscodeHash, setStudentPasscodeHash] = useState('');
@@ -8719,9 +8682,15 @@ export function App() {
   const toastTimerRef = useRef(null);
   const shownToastIdsRef = useRef(new Set());
   const restoredTeacherIdRef = useRef('');
+  const creatingRoom = useRef(false);
   const remotePhaseRef = useRef({ initialized: false, roomId: '', round: 1, phase: 'setup' });
   const tradeLockRef = useRef(false);
   const closeRoundLockRef = useRef(false);
+  const startRoundLockRef = useRef(false);
+  const studentAccountVersionRef = useRef(-1);
+  const localAccountRef = useRef({});
+  const localCloseRunRef = useRef(null);
+  const pendingOrderRef = useRef(null);
   const tradeUnlockTimerRef = useRef(null);
 
   const dismissToast = useCallback(() => {
@@ -8760,7 +8729,7 @@ export function App() {
   const teamParticipantRows = teamMode ? getTeamParticipantRows(teamAccounts, assets, players, gameStarted, round, phase) : [];
   const displayedPlayers = teamMode ? teamParticipantRows : players;
   const { playerCount, roomFull } = getRoomCapacityState({
-    basePlayerCount: joined ? players.filter((player) => String(player.studentNumber) !== String(studentNumber)).length : players.length,
+    basePlayerCount: joined ? players.filter((player) => String(player.studentNumber) !== String(studentNumber)).length : (studentEntryAllowed && !remoteRoomId ? previewPlayerCount : players.length),
     joined,
     maxPlayers: MAX_PLAYERS_PER_ROOM,
   });
@@ -8776,7 +8745,7 @@ export function App() {
   // 개인 모드는 학생 단말이 직접 추적하는 salaryPaidRounds로 원금을 계산해
   //   급여가 실제로 cash에 들어온 시점과 원금이 늘어나는 시점을 정확히 일치시킨다.
   // 팀 모드는 교사 측이 라운드 시작 핸들러에서 팀 cash와 phase를 동시에 업데이트하므로 기존 추정값을 사용.
-  const investedPrincipal = getInvestedPrincipal({
+  const investedPrincipal = (teamMode && activeTeam.contributedPrincipal) || getInvestedPrincipal({
     gameStarted,
     round,
     phase,
@@ -8791,6 +8760,8 @@ export function App() {
     holdings: getHoldingRows(effectivePortfolio, assets).map(({ asset, shares }) => `${asset.name} ${shares.toLocaleString('ko-KR')}주`),
     returnRate: getInvestmentReturnRate(studentTotalAsset, investedPrincipal),
     cashLikeAsset: effectiveCash + effectiveDeposit,
+    cash: effectiveCash,
+    deposit: effectiveDeposit,
     investmentAsset: studentHoldingsValue,
     investedPrincipal,
   });
@@ -8812,9 +8783,43 @@ export function App() {
   const allSubmissionsComplete = participantCount > 0 && submittedCount === participantCount;
   const canEndGame = finalRoundClosed && allSubmissionsComplete && finalReportsDownloaded;
 
+  const [marketVisibility, setMarketVisibility] = useState({ ranks: true, trades: true });
+  const marketSnapshot = useMemo(() => {
+    if (!hostAuthenticated || !roomReady || roomExpired) return null;
+    const closed = ['closed', 'ended'].includes(phase);
+    const publicAssets = assets.map((asset) => ({ id: asset.id, name: asset.name, price: asset.price, change: getChange(asset) }));
+    const accounts = teamMode
+      ? teamAccounts.filter((team) => players.some((player) => player.teamKey === team.key)).map((team) => team.tradeLogs)
+      : studentStates.filter((student) => remoteRoomId || !joined || Number(student.studentNumber) !== Number(studentNumber)).map((student) => student.tradeLogs);
+    if (!teamMode && !remoteRoomId && joined) accounts.push(tradeLogs);
+    const ranks = marketVisibility.ranks && gameStarted
+      ? finalResultRows.filter((row) => row.investedPrincipal > 0 && (teamMode || Number(row.studentNumber) > 0))
+        .map((row) => !teamMode && !remoteRoomId && joined && Number(row.studentNumber) === Number(studentNumber)
+          ? { ...row, nominalReturnRate: getInvestmentReturnRate(studentTotalAsset, investedPrincipal) }
+          : row)
+        .sort((a, b) => b.nominalReturnRate - a.nominalReturnRate)
+        .slice(0, 5)
+        .map((row) => ({ label: teamMode ? row.name : row.studentNumber + '번', rate: row.nominalReturnRate }))
+      : [];
+    const news = (triggeredEventsByRound[round] ?? []).filter((event) => event.published).map((event) => ({
+      title: closed && event.didApply === false ? event.failureTitle ?? event.title : event.title,
+      detail: closed && event.didApply === false ? event.failureDetail ?? event.detail : event.detail,
+      result: closed && typeof event.didApply === 'boolean' ? (event.didApply ? '실현' : '무산') : '',
+    }));
+    return {
+      pin: roomPin, round, totalRounds, closed, teamMode, baseRate, exchangeRate, priceIndex,
+      status: !gameStarted ? '입장 대기' : phase === 'ended' ? '수업 종료' : finalRoundClosed ? '보고서 제출' : isPaused ? '일시 정지' : phaseLabels[phase],
+      local: !remoteRoomId, participants: players.length, assets: publicAssets, ranks, news,
+      showRanks: marketVisibility.ranks, showTrades: marketVisibility.trades,
+      trades: marketVisibility.trades ? summarizeMarketTrades(accounts, round, publicAssets) : [],
+    };
+  }, [hostAuthenticated, roomReady, roomExpired, phase, assets, teamMode, teamAccounts, players, studentStates, remoteRoomId, joined, studentNumber, tradeLogs, marketVisibility, gameStarted, finalResultRows, triggeredEventsByRound, round, roomPin, totalRounds, baseRate, exchangeRate, priceIndex, finalRoundClosed, isPaused, studentTotalAsset, investedPrincipal]);
+  const openMarket = useMarketProjection(marketSnapshot);
+
   const applyRemoteRoomBundle = useCallback((bundle) => {
     if (!bundle?.room) return;
     const isPreview = Boolean(bundle.preview);
+    if (isPreview && remotePhaseRef.current.initialized && remotePhaseRef.current.roomId === bundle.room.id) return;
     const remoteRound = bundle.room.current_round;
     const groupedEvents = groupEventsByRound(bundle.events);
     const remoteCurrentEvents = groupedEvents[remoteRound] ?? [];
@@ -8848,6 +8853,7 @@ export function App() {
       remotePhaseRef.current = { initialized: true, roomId: bundle.room.id, round: remoteRound, phase: nextPhase };
     }
 
+    setPreviewPlayerCount(isPreview ? Number(bundle.room.player_count ?? 0) : 0);
     setRemoteRoomId(isPreview ? null : bundle.room.id);
     setRoomReady(true);
     setRoomPin(bundle.room.pin);
@@ -8899,6 +8905,7 @@ export function App() {
     })));
     if (!isPreview) setMacroAlertsByRound(Object.fromEntries(remoteRoundResults.filter((result) => result.macroAlerts?.length).map((result) => [result.round, result.macroAlerts])));
     if (!isPreview) setLatestRoundSummary(latestResult ? {
+      ...latestResult,
       round: latestResult.round,
       events: latestResult.events,
       macroAlerts: latestResult.macroAlerts,
@@ -8918,6 +8925,12 @@ export function App() {
   useEffect(() => {
     if (!supabaseConfigured) return undefined;
     let active = true;
+
+    if (guestTeacherRoute) {
+      return subscribeAuthChanges((event) => {
+        if (event === 'SIGNED_OUT') window.location.replace('/');
+      });
+    }
 
     const applySession = (session) => {
       if (!active) return;
@@ -8986,6 +8999,25 @@ export function App() {
     };
   }, [applyRemoteRoomBundle, authLoading, authSession]);
 
+  const openGuestDashboard = useCallback(({ userId, bundle, submissions }) => {
+    setHostAuthenticated(true);
+    setTeacherUserId(userId);
+    setHostId('게스트 교사');
+    setAuthLoading(false);
+    setStudentEntryAllowed(false);
+    if (bundle) {
+      applyRemoteRoomBundle(bundle);
+      setSubmissions(submissions);
+      setSyncStatus('게스트 수업 방에 연결했습니다.');
+    } else {
+      setRoomReady(false);
+      setRemoteRoomId(null);
+      setRoomPin('');
+      setSyncStatus('새 수업 방을 만들어 주세요.');
+    }
+    setView('host');
+  }, [applyRemoteRoomBundle]);
+
   const refreshRemoteRoom = useCallback(async (roomId = remoteRoomId) => {
     if (!supabaseConfigured || !roomId) return;
     const [bundle, remoteSubmissions] = await Promise.all([
@@ -9047,6 +9079,16 @@ export function App() {
       unsubscribe();
     };
   }, [refreshRemoteRoom, remoteRoomId]);
+
+  useEffect(() => {
+    if (supabaseConfigured || !joined) return;
+    const timer = window.setTimeout(() => setPlayers((current) => current.map((player) =>
+      Number(player.studentNumber) === Number(studentNumber) ? {
+        ...player, cash: effectiveCash, deposit: effectiveDeposit, totalAsset: studentTotalAsset,
+        returnRate: getInvestmentReturnRate(studentTotalAsset, investedPrincipal),
+      } : player)), 0);
+    return () => window.clearTimeout(timer);
+  }, [effectiveCash, effectiveDeposit, investedPrincipal, joined, studentNumber, studentTotalAsset]);
 
   useEffect(() => {
     if (!supabaseConfigured || !remoteRoomId || !joined || !nickname.trim()) return;
@@ -9115,8 +9157,8 @@ export function App() {
       depositInterestEarned: effectiveDepositInterestEarned,
       portfolio: effectivePortfolio,
       lastDividendRound: teamMode ? activeTeam.lastDividendRound ?? 0 : lastDividendRound,
-      tradeLogs,
-      roundLogs,
+      tradeLogs: teamMode ? activeTeam.tradeLogs ?? [] : tradeLogs,
+      roundLogs: teamMode ? activeTeam.roundLogs ?? [] : roundLogs,
       reflection,
       roundNotes, // Week 3 G — 라운드별 메모 영속화
       roundReflections, // Week 4 §3.6 — 체크포인트 학습 질문 응답 영속화
@@ -9164,7 +9206,7 @@ export function App() {
     }, 100);
 
     return () => window.clearTimeout(studentStateSaveTimer.current);
-  }, [activeTeam.lastDividendRound, depositPrincipal, effectiveCash, effectiveDeposit, effectiveDepositInterestEarned, effectivePortfolio, gameStarted, initialCapitalGranted, joined, lastDividendRound, nickname, phase, reflection, remoteRoomId, roomPin, round, roundLogs, roundNotes, roundReflections, salaryPaidRounds, selectedTeamKey, showToast, studentAuthUserId, studentNumber, studentPasscodeHash, teamMode, tradeLogs]);
+  }, [activeTeam.lastDividendRound, activeTeam.tradeLogs, activeTeam.roundLogs, depositPrincipal, effectiveCash, effectiveDeposit, effectiveDepositInterestEarned, effectivePortfolio, gameStarted, initialCapitalGranted, joined, lastDividendRound, nickname, phase, reflection, remoteRoomId, roomPin, round, roundLogs, roundNotes, roundReflections, salaryPaidRounds, selectedTeamKey, showToast, studentAuthUserId, studentNumber, studentPasscodeHash, teamMode, tradeLogs]);
 
   useEffect(() => {
     if (!joined || !studentNumber) return;
@@ -9172,34 +9214,24 @@ export function App() {
   }, [joined, remoteRoomId, roomPin, roundNoteDrafts, studentNumber]);
 
   useEffect(() => {
-    if (!joined || teamMode || phase !== 'closed') return;
-    const remoteState = studentStates.find((state) => Number(state.studentNumber) === Number(studentNumber));
-    if (!remoteState) return;
-
-    const hasNewDividend = Number(remoteState.lastDividendRound ?? 0) > lastDividendRound;
-    const hasNewRoundLog = (remoteState.roundLogs ?? []).some(
-      (remoteLog) => !roundLogs.some((localLog) => Number(localLog.round) === Number(remoteLog.round)),
-    );
-    const hasRemoteLearningData = Object.keys(remoteState.roundNotes ?? {}).length > Object.keys(roundNotes ?? {}).length
-      || Object.keys(remoteState.roundReflections ?? {}).length > Object.keys(roundReflections ?? {}).length;
-    if (!hasNewDividend && !hasNewRoundLog && !hasRemoteLearningData) return;
+    if (!supabaseConfigured || !joined || teamMode) return;
+    const state = studentStates.find((item) => Number(item.studentNumber) === Number(studentNumber));
+    if (!state || state.accountVersion <= studentAccountVersionRef.current) return;
     const timer = window.setTimeout(() => {
-      if (hasNewDividend) {
-        setCash(Number(remoteState.cash ?? 0));
-        setPortfolio(remoteState.portfolio ?? {});
-        setTradeLogs(remoteState.tradeLogs ?? []);
-        setLastDividendRound(Number(remoteState.lastDividendRound ?? 0));
-      }
-      if (hasNewRoundLog) setRoundLogs(remoteState.roundLogs ?? []);
-      setRoundNotes((current) => ({ ...(remoteState.roundNotes ?? {}), ...current }));
-      setRoundReflections((current) => ({ ...(remoteState.roundReflections ?? {}), ...current }));
+      studentAccountVersionRef.current = state.accountVersion;
+      localAccountRef.current = state;
+      setCash(state.cash); setDeposit(state.deposit); setPortfolio(state.portfolio);
+      setDepositPrincipal(state.depositPrincipal); setDepositInterestEarned(state.depositInterestEarned);
+      setLastDividendRound(state.lastDividendRound); setSalaryPaidRounds(state.salaryPaidRounds);
+      setInitialCapitalGranted(state.initialCapitalGranted);
+      setTradeLogs(state.tradeLogs); setRoundLogs(state.roundLogs);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [joined, lastDividendRound, phase, roundLogs, roundNotes, roundReflections, studentNumber, studentStates, teamMode]);
+  }, [joined, studentNumber, studentStates, teamMode]);
 
   useEffect(() => {
     // Week 3 H — 생활소득 신뢰성 패치
-    if (!gameStarted || !joined || teamMode || phase !== 'open') return;
+    if (supabaseConfigured || !gameStarted || !joined || teamMode || phase !== 'open') return;
     if (salaryPaidRounds.includes(round)) return;
     const timer = window.setTimeout(() => {
       setSalaryPaidRounds((current) => (current.includes(round) ? current : [...current, round]));
@@ -9222,7 +9254,7 @@ export function App() {
   }, [gameStarted, joined, phase, round, salaryPaidRounds, teamMode]);
 
   useEffect(() => {
-    if (!gameStarted || !joined || teamMode || initialCapitalGranted) return;
+    if (supabaseConfigured || !gameStarted || !joined || teamMode || initialCapitalGranted) return;
     const timer = window.setTimeout(() => {
       setCash((current) => (current > 0 ? current : INITIAL_CASH));
       setInitialCapitalGranted(true);
@@ -9337,6 +9369,7 @@ export function App() {
   }
 
   async function handleTeacherSignOut() {
+    if (guestTeacherRoute && roomReady && !roomExpired && !window.confirm('로그아웃한 뒤 이 방을 다시 관리하려면 교사용 방 복구 링크가 필요합니다. 로그아웃할까요?')) return;
     try {
       await signOutCurrentSession();
     } catch (error) {
@@ -9355,16 +9388,15 @@ export function App() {
   }
 
   function addTradeLog(type, detail) {
-    setTradeLogs((current) => [
-      buildTradeLog({
-        round,
-        type,
-        detail,
-        sequence: current.length,
-        now: Date.now(),
-      }),
-      ...current,
-    ]);
+    const now = Date.now();
+    if (teamMode && !remoteRoomId) {
+      setTeamAccounts((current) => current.map((team) => team.key === selectedTeamKey ? {
+        ...team,
+        tradeLogs: [buildTradeLog({ round, type, detail, sequence: (team.tradeLogs ?? []).length, now }), ...(team.tradeLogs ?? [])],
+      } : team));
+      return;
+    }
+    setTradeLogs((current) => [buildTradeLog({ round, type, detail, sequence: current.length, now }), ...current]);
   }
 
   function rememberStudentState(nextState) {
@@ -9375,24 +9407,26 @@ export function App() {
     ].sort((a, b) => Number(a.studentNumber ?? 99) - Number(b.studentNumber ?? 99)));
   }
 
-  function restoreStudentState(savedState) {
-    if (!savedState) return false;
-    setCash(savedState.cash ?? 0);
-    setDeposit(savedState.deposit ?? 0);
+  function restoreStudentFinances(savedState) {
+    localAccountRef.current = savedState;
+    studentAccountVersionRef.current = savedState.accountVersion ?? -1;
+    setCash(savedState.cash ?? 0); setDeposit(savedState.deposit ?? 0);
     setDepositPrincipal(savedState.depositPrincipal ?? 0);
     setDepositInterestEarned(savedState.depositInterestEarned ?? 0);
     setPortfolio(savedState.portfolio ?? {});
     setLastDividendRound(Number(savedState.lastDividendRound ?? 0));
-    setTradeLogs(savedState.tradeLogs ?? []);
-    setRoundLogs(savedState.roundLogs ?? []);
+    setTradeLogs(savedState.tradeLogs ?? []); setRoundLogs(savedState.roundLogs ?? []);
     setSalaryPaidRounds(savedState.salaryPaidRounds ?? []);
-    setReflection({ good: '', improve: '', next: '', ...(savedState.reflection ?? {}) });
-    // Week 3 G — 라운드별 메모 복원
-    setRoundNotes(savedState.roundNotes ?? {});
-    setRoundReflections(savedState.roundReflections ?? {});
     setInitialCapitalGranted(Boolean(savedState.initialCapitalGranted));
-    if (teamMode && savedState.teamKey) setSelectedTeamKey(savedState.teamKey);
     rememberStudentState(savedState);
+  }
+
+  function restoreStudentState(savedState) {
+    if (!savedState) return false;
+    restoreStudentFinances(savedState);
+    setReflection({ good: '', improve: '', next: '', ...(savedState.reflection ?? {}) });
+    setRoundNotes(savedState.roundNotes ?? {}); setRoundReflections(savedState.roundReflections ?? {});
+    if (teamMode && savedState.teamKey) setSelectedTeamKey(savedState.teamKey);
     return true;
   }
 
@@ -9420,8 +9454,9 @@ export function App() {
     return !teamMode || (activeTeam && !activeTeam.bankrupt && teamTradeAllowed);
   }
 
-  function handleClaimTeamTrade() {
-    if (!teamMode || !gameStarted || gameFinished || !joined || !nickname.trim() || activeTeam.bankrupt) return;
+  async function handleClaimTeamTrade() {
+    if (await processRemoteOrder('claim')) return;
+    if (!teamMode || isPaused || phase === 'closing' || !gameStarted || gameFinished || !joined || !nickname.trim() || activeTeam.bankrupt) return;
     updateActiveTeamAccount((team) => ({
       ...team,
       tradeHolder: studentNameLabel,
@@ -9429,7 +9464,8 @@ export function App() {
     }));
   }
 
-  function handleReleaseTeamTrade() {
+  async function handleReleaseTeamTrade() {
+    if (await processRemoteOrder('release')) return;
     if (!teamMode || !teamTradeAllowed) return;
     updateActiveTeamAccount((team) => ({ ...team, tradeHolder: null, tradeHolderExpiresAt: null }));
   }
@@ -9642,13 +9678,13 @@ export function App() {
         ? cachedState
         : null;
       const canRestorePendingCache = Boolean(
-        validCachedState?._pendingRemoteSave
+        !supabaseConfigured && validCachedState?._pendingRemoteSave
           && Number(validCachedState._roomRound) === joinRound
           && joinPhase === 'open',
       );
       const savedState = canRestorePendingCache
         ? validCachedState
-        : remoteSavedState ?? validCachedState;
+        : remoteSavedState ?? (!supabaseConfigured ? validCachedState : null);
       setPlayers((current) => [
         ...current.filter((player) => Number(player.studentNumber) !== parsedNumber),
         playerToStore,
@@ -9670,65 +9706,27 @@ export function App() {
       setStudentJoinError('');
       setJoined(true);
     } catch (error) {
-      setStudentJoinError(error.message);
+      setStudentJoinError(anonymousSessionErrorMessage(error));
     }
   }
 
   async function handleGameStart() {
-    if (roomExpired || gameStarted || phase !== 'setup') return;
-    const fundedTeams = fundTeamAccounts(teamAccounts.length ? teamAccounts : createDefaultTeamAccounts());
-    setGameStarted(true);
-    setFinalReportsDownloaded(false);
-    setFinalResultsOpen(false);
-    setCash(INITIAL_CASH);
-    setInitialCapitalGranted(true);
-    setDeposit(0);
-    setDepositPrincipal(0);
-    setDepositInterestEarned(0);
-    setPortfolio({});
-    // Week 4 §2.2 — 게임 시작 시 물가 시스템 리셋
-    setPriceIndex(INITIAL_PRICE_INDEX);
-    setPreviousAggregateReturn(0);
-    setDemandPullCumulative(0);
-    setMacroTimeline([]); // Week 4 §4.8
-    setTeamAccounts(fundedTeams);
-    setPlayers((current) =>
-      current.map((player) => ({
-        ...player,
-        cash: INITIAL_CASH,
-        deposit: 0,
-        totalAsset: INITIAL_CASH,
-        returnRate: 0,
-      })),
-    );
-    pushNews('게임 시작', '모든 개인 또는 모둠 계좌에 초기 자본 1억 원이 지급되었습니다.');
-    if (remoteRoomId) {
-      try {
-        await Promise.all([
-          updateRemoteRoom(remoteRoomId, {
-            game_started: true,
-            final_reports_downloaded: false,
-            price_index: INITIAL_PRICE_INDEX,
-            demand_pull_cumulative: 0,
-            trigger_cooldowns: {},
-            pending_macro_alerts: [],
-            active_macro_alerts: [],
-          }),
-          upsertRemoteTeamAccounts(remoteRoomId, fundedTeams),
-          ...players.map((player) =>
-            upsertRemotePlayer(remoteRoomId, {
-              ...player,
-              cash: INITIAL_CASH,
-              deposit: 0,
-              totalAsset: INITIAL_CASH,
-              returnRate: 0,
-            }),
-          ),
-        ]);
-      } catch (error) {
-        setSyncStatus(`게임 시작 저장 실패: ${error.message}`);
+    if (roomExpired || gameStarted || phase !== 'setup' || startRoundLockRef.current) return;
+    startRoundLockRef.current = true;
+    try {
+      if (remoteRoomId) {
+        await startRemoteClassGame(remoteRoomId); await refreshRemoteRoom();
+      } else {
+        setGameStarted(true); setFinalReportsDownloaded(false); setFinalResultsOpen(false);
+        setPriceIndex(INITIAL_PRICE_INDEX); setPreviousAggregateReturn(0); setDemandPullCumulative(0); setMacroTimeline([]);
+        setTeamAccounts((current) => current.map(fundAccount));
+        if (joined && !teamMode) restoreStudentState(fundAccount(captureLocalAccount()));
       }
-    }
+      pushNews('게임 시작', '개인 또는 모둠 계좌에 초기 자본 1억 원이 지급되었습니다.');
+    } catch (error) {
+      setSyncStatus(`게임 시작 실패: ${error.message}`);
+      showToast({ title: '게임 시작에 실패했습니다.', message: error.message, tone: 'error' });
+    } finally { startRoundLockRef.current = false; }
   }
 
   async function handleCancelIssue(issueId) {
@@ -9782,6 +9780,7 @@ export function App() {
   }
 
   async function applyFreshRoom({ nextPin, statusMessage = '새 수업 방 저장 중' }) {
+    if (creatingRoom.current) return;
     const now = Date.now();
     const selectedTotalRounds = totalRounds;
     const selectedRoomMode = roomMode;
@@ -9803,6 +9802,40 @@ export function App() {
       initialAssetId: initialTradableAssets[0].id,
     });
 
+    let bundle = null;
+    if (supabaseConfigured) {
+      creatingRoom.current = true;
+      setSyncStatus(statusMessage);
+      try {
+        bundle = await createRemoteRoom({
+          pin: nextPin,
+          now,
+          hostId: hostId || '교사',
+          ownerUserId: teacherUserId,
+          previousRoomId: remoteRoomId,
+          totalRounds: selectedTotalRounds,
+          // Week 4 §4.10 — 시드 기반 거시지표(기준금리/환율/실업률)를 supabase에도 저장해
+          //   학생 단말이 join할 때 기본값이 아닌 시드값을 받도록 한다.
+          baseRate: nextEconomicSeed.economicConstitution.baseRate,
+          propertyIndex: nextPropertyIndex,
+          exchangeRate: nextEconomicSeed.economicConstitution.exchangeRate,
+          unemploymentRate: nextEconomicSeed.economicConstitution.unemploymentRate,
+          economicSeed: nextEconomicSeed,
+          assets: nextAssets,
+          mode: selectedRoomMode,
+          teams: selectedRoomMode === 'team' ? nextTeams : [],
+        });
+        if (!bundle) throw new Error('방 저장 상태를 확인할 수 없습니다. 새로고침해 주세요.');
+      } catch (error) {
+        setSyncStatus(`수업 방 생성 실패: ${error.message}`);
+        showToast({ title: '방 생성 실패', message: error.message, tone: 'error' });
+        return;
+      } finally {
+        creatingRoom.current = false;
+      }
+    }
+    localAccountRef.current = {}; studentAccountVersionRef.current = -1;
+    localCloseRunRef.current = null; pendingOrderRef.current = null;
     setRoomPin(nextRoom.roomPin);
     setRoomReady(true);
     setRoomCreatedAt(nextRoom.roomCreatedAt);
@@ -9878,41 +9911,16 @@ export function App() {
     remotePhaseRef.current = { initialized: false, roomId: '', round: 1, phase: 'setup' };
     shownToastIdsRef.current.clear();
 
-    if (!supabaseConfigured) return;
-    setSyncStatus(statusMessage);
-    try {
-      const bundle = await createRemoteRoom({
-        pin: nextPin,
-        now,
-        hostId: hostId || '교사',
-        ownerUserId: teacherUserId,
-        totalRounds: selectedTotalRounds,
-        // Week 4 §4.10 — 시드 기반 거시지표(기준금리/환율/실업률)를 supabase에도 저장해
-        //   학생 단말이 join할 때 기본값이 아닌 시드값을 받도록 한다.
-        baseRate: nextEconomicSeed.economicConstitution.baseRate,
-        propertyIndex: nextPropertyIndex,
-        exchangeRate: nextEconomicSeed.economicConstitution.exchangeRate,
-        unemploymentRate: nextEconomicSeed.economicConstitution.unemploymentRate,
-        economicSeed: nextEconomicSeed,
-        assets: nextAssets,
-        mode: selectedRoomMode,
-        teams: selectedRoomMode === 'team' ? nextTeams : [],
-      });
-      if (bundle) {
-        applyRemoteRoomBundle(bundle);
-        // Week 4 §4.10 — bundle 적용 시 supabase에서 누락된 필드(특히 dividendTier)나
-        //   기본값으로 덮어쓰기된 거시지표가 있을 수 있으므로 시드 기반 로컬값으로 다시 복원.
-        setBaseRate(nextEconomicSeed.economicConstitution.baseRate);
-        setExchangeRate(nextEconomicSeed.economicConstitution.exchangeRate);
-        setUnemploymentRate(nextEconomicSeed.economicConstitution.unemploymentRate);
-        setAssets(nextAssets); // dividendTier·dividendRate 포함된 로컬 자산으로 복원
-        setEconomicSeed(nextEconomicSeed);
-        setCorporateRiskEnabled(selectedCorporateRiskEnabled);
-      }
-    } catch (error) {
-      setRoomReady(false);
-      setRoomPin('');
-      setSyncStatus(`수업 방 생성 실패: ${error.message}`);
+    if (bundle) {
+      applyRemoteRoomBundle(bundle);
+      // Week 4 §4.10 — bundle 적용 시 supabase에서 누락된 필드(특히 dividendTier)나
+      //   기본값으로 덮어쓰기된 거시지표가 있을 수 있으므로 시드 기반 로컬값으로 다시 복원.
+      setBaseRate(nextEconomicSeed.economicConstitution.baseRate);
+      setExchangeRate(nextEconomicSeed.economicConstitution.exchangeRate);
+      setUnemploymentRate(nextEconomicSeed.economicConstitution.unemploymentRate);
+      setAssets(nextAssets); // dividendTier·dividendRate 포함된 로컬 자산으로 복원
+      setEconomicSeed(nextEconomicSeed);
+      setCorporateRiskEnabled(selectedCorporateRiskEnabled);
     }
   }
 
@@ -9922,6 +9930,8 @@ export function App() {
       return;
     }
 
+    if (guestTeacherRoute && remoteRoomId && !roomExpired
+      && !window.confirm('새 방을 만들면 현재 방의 학생 기록과 복구 링크가 삭제됩니다. 새 방을 만들까요?')) return;
     const nextPin = String(Math.floor(100000 + Math.random() * 900000));
     await applyFreshRoom({ nextPin, statusMessage: '새 수업 방 저장 중' });
   }
@@ -9949,7 +9959,7 @@ export function App() {
   }
 
   async function handleNextRound() {
-    if (roomExpired || round >= totalRounds) return;
+    if (roomExpired || phase !== 'closed' || round >= totalRounds) return;
     const nextRound = Math.min(round + 1, totalRounds);
     setRound(nextRound);
     setPhase('setup');
@@ -10032,848 +10042,194 @@ export function App() {
     }
   }
 
-  async function handleStartRound(startMode = 'normal') {
-    if (roomExpired || !gameStarted || phase !== 'setup') return;
-    if (!currentRoundEvents.length && startMode === 'normal') {
-      setStartIssueChoiceOpen(true);
-      return;
-    }
-    // Week 4 §2.4 — 트리거 먼저 활성화 (이슈와 시점·채널 분리)
-    //   라운드 시작 시점에 pendingMacroAlerts → activeMacroAlerts 로 이동.
-    //   이슈 슬롯(IssueTicker)에 트리거가 섞이지 않도록 publishedEvents 와 완전히 별도 채널로 관리.
-    const activatedAlerts = pendingMacroAlerts ?? [];
-    setActiveMacroAlerts(activatedAlerts);
-    if (activatedAlerts.length > 0) {
-      setMacroAlertsByRound((current) => ({ ...current, [round]: activatedAlerts }));
-    }
-    if ((pendingMacroAlerts ?? []).length > 0) setPendingMacroAlerts([]);
-
-    const randomStartMode = startMode === 'random' || startMode === 'random-with-corporate';
-    let publishedEvents = currentRoundEvents.map((event) => ({ ...event, published: true }));
-    if (randomStartMode) {
-      const now = Date.now();
-      const randomIssues = pickRandomRoundIssues({ round, now, count: MAX_EVENTS_PER_ROUND });
-      const randomCorporateRisk = startMode === 'random-with-corporate' && corporateRiskEnabled
-        ? pickRandomCorporateRisk({ assets, round, now: now + 100 })
-        : null;
-      publishedEvents = randomCorporateRisk ? [...randomIssues, randomCorporateRisk] : randomIssues;
-    } else if (startMode === 'none') {
-      publishedEvents = [];
-    }
-    const nextPrincipal = getInvestedPrincipal({ gameStarted: true, round, phase: 'open' });
-    const salariedPlayers = players.map((player) => ({
-      ...player,
-      cash: (player.cash ?? 0) + ROUND_SALARY,
-      totalAsset: (player.totalAsset ?? 0) + ROUND_SALARY,
-      returnRate: getInvestmentReturnRate((player.totalAsset ?? INITIAL_CASH) + ROUND_SALARY, nextPrincipal),
-    }));
-    const salariedTeams = payTeamRoundSalary(teamAccounts, players);
-    const previewConflictOutcomeMap = getConflictOutcomeMap(publishedEvents);
-    const previewMacroImpact = combineEventMacroImpacts(
-      [
-        ...publishedEvents
-          .filter((event) => !previewConflictOutcomeMap[event.id]?.blocked)
-          .map((event) => ({ ...event, didApply: true })),
-        // Week 4 §2.4 — 활성 거시 경보(트리거)의 매크로 임팩트도 동시에 반영
-        ...activatedAlerts.map((alert) => ({ ...alert, didApply: true })),
-      ],
-    );
-    const previewMacroMove = createMacroMove({
-      baseRate,
-      propertyIndex,
-      exchangeRate,
-      unemploymentRate,
-      eventMacroImpact: previewMacroImpact,
-    });
-    const nextOpenMacroContext = {
-      round,
-      startBaseRate: baseRate,
-      startPropertyIndex: propertyIndex,
-      startExchangeRate: exchangeRate,
-      startUnemploymentRate: unemploymentRate,
-      randomMacroImpact: previewMacroMove.randomMacroImpact,
+  function captureLocalAccount() {
+    return {
+      ...localAccountRef.current,
+      studentNumber: Number(studentNumber), nickname: nickname.trim(),
+      cash, deposit, depositPrincipal, depositInterestEarned, portfolio,
+      lastDividendRound, tradeLogs, roundLogs, reflection, roundNotes, roundReflections,
+      salaryPaidRounds, initialCapitalGranted,
+      contributedPrincipal: getInvestedPrincipal({ gameStarted, round, phase, salaryPaidRounds }),
     };
-    setTriggeredEventsByRound((current) => ({
-      ...current,
-      [round]: publishedEvents,
-    }));
-    setStartIssueChoiceOpen(false);
-    setBaseRate(previewMacroMove.nextBaseRate);
-    setPropertyIndex(previewMacroMove.nextPropertyIndex);
-    setExchangeRate(previewMacroMove.nextExchangeRate);
-    setUnemploymentRate(previewMacroMove.nextUnemploymentRate);
-    setOpenMacroContext(nextOpenMacroContext);
-    if (teamMode) {
-      setTeamAccounts(salariedTeams);
-    } else {
-      setPlayers(salariedPlayers);
-    }
-    setPhase('open');
-    const publishedMarketEventCount = publishedEvents.filter((event) => !isCorporateRiskEvent(event)).length;
-    const publishedCorporateRiskCount = publishedEvents.filter(isCorporateRiskEvent).length;
-    const startNewsDetail = publishedEvents.length
-      ? `${publishedMarketEventCount}개 시장 이슈${publishedCorporateRiskCount ? `와 기업 리스크 ${publishedCorporateRiskCount}개` : ''}가 공개되었습니다. 생활 소득 ${formatWon(ROUND_SALARY)}이 지급되고 거시 지표가 먼저 움직였습니다.`
-      : `선택 이슈 없이 장이 시작되었습니다. 생활 소득 ${formatWon(ROUND_SALARY)}과 기본 거시 변수만 먼저 반영됩니다.`;
-    pushNews(`${round}라운드 장 시작`, startNewsDetail);
-    showToast({
-      id: `${remoteRoomId || `local-${roomPin}`}:${round}:open`,
-      title: `${round}라운드가 시작되었습니다.`,
-      message: '공개된 이슈를 확인하고 투자 판단을 시작하세요.',
-      tone: 'info',
-    });
-    if (remoteRoomId) {
-      try {
-        let savedPublishedEvents = null;
-        if (randomStartMode) {
-          await deleteRemoteRoundDraftIssues(remoteRoomId, round);
-          savedPublishedEvents = await Promise.all(publishedEvents.map((event) => insertRemoteIssue(remoteRoomId, event, round)));
+  }
+
+  async function handleStartRound(startMode = 'normal') {
+    if (roomExpired || !gameStarted || isPaused || phase !== 'setup' || startRoundLockRef.current) return;
+    if (!currentRoundEvents.length && startMode === 'normal') { setStartIssueChoiceOpen(true); return; }
+    startRoundLockRef.current = true;
+    try {
+      const now = Date.now();
+      const activatedAlerts = (pendingMacroAlerts ?? []).map((alert) => ({
+        ...alert, resolved: true, didApply: true, outcomeType: 'macroAlert',
+        resolvedImpact: normalizeEventImpact(alert.impact ?? {}, assets),
+      }));
+      let publishedEvents = currentRoundEvents.map((event) => ({ ...event, published: true }));
+      if (startMode === 'random' || startMode === 'random-with-corporate') {
+        publishedEvents = pickRandomRoundIssues({ round, now, count: MAX_EVENTS_PER_ROUND });
+        if (startMode === 'random-with-corporate' && corporateRiskEnabled) {
+          const corporate = pickRandomCorporateRisk({ assets, round, now: now + 100 });
+          if (corporate) publishedEvents.push(corporate);
         }
-        const remoteUpdates = [
-          updateRemoteRoom(remoteRoomId, {
-            phase: 'open',
-            base_rate: previewMacroMove.nextBaseRate,
-            property_index: previewMacroMove.nextPropertyIndex,
-            exchange_rate: previewMacroMove.nextExchangeRate,
-            unemployment_rate: previewMacroMove.nextUnemploymentRate,
-            open_macro_context: nextOpenMacroContext,
-            active_macro_alerts: activatedAlerts,
-            pending_macro_alerts: [],
-            trigger_cooldowns: triggerCooldowns,
-          }),
-        ];
-        if (!randomStartMode && publishedEvents.length) {
-          remoteUpdates.push(updateRemoteIssues(remoteRoomId, publishedEvents, round));
-        }
-        if (teamMode) {
-          remoteUpdates.push(upsertRemoteTeamAccounts(remoteRoomId, salariedTeams));
-        } else {
-          remoteUpdates.push(...salariedPlayers.map((player) => upsertRemotePlayer(remoteRoomId, player)));
-        }
-        await Promise.all(remoteUpdates);
-        if (savedPublishedEvents) {
-          setTriggeredEventsByRound((current) => ({ ...current, [round]: savedPublishedEvents }));
-        }
-      } catch (error) {
-        setSyncStatus(`라운드 시작 저장 실패: ${error.message}`);
+      } else if (startMode === 'none') publishedEvents = [];
+      publishedEvents = publishedEvents.map((event) => ({ ...event, published: true }));
+      const random = seededRandom(`${roomPin}:${round}:${now}:opening`);
+      const baseline = {
+        round, rulesVersion: RULES_VERSION,
+        startBaseRate: baseRate, startPropertyIndex: propertyIndex,
+        startExchangeRate: exchangeRate, startUnemploymentRate: unemploymentRate,
+        randomMacroImpact: {
+          baseRateDelta: Number(((random() * 2 - 1) * 0.2).toFixed(2)),
+          propertyMove: Number(((random() * 2 - 1) * 0.03).toFixed(3)),
+          exchangeMove: Number(((random() * 2 - 1) * 0.04).toFixed(3)),
+          unemploymentDelta: Number(((random() * 2 - 1) * 0.18).toFixed(2)),
+        },
+        depositAnnualRate: getDepositRate(baseRate),
+      };
+      const pricing = expectedRoundPricing({ assets, events: publishedEvents, alerts: activatedAlerts, baseline, economicSeed });
+      const context = { ...baseline, ...pricing, volatilityMode, economicSeed };
+      const openingAssets = repriceForExpectation(assets, pricing.expectedImpact)
+        .map((asset, index) => ({ ...asset, openingReferencePrice: assets[index].price }));
+      if (remoteRoomId) {
+        await startRemoteClassRound(remoteRoomId, { round, context, assets: openingAssets, events: publishedEvents, alerts: activatedAlerts });
+        await refreshRemoteRoom();
+      } else {
+        setAssets(openingAssets); setOpenMacroContext(context);
+        setTriggeredEventsByRound((current) => ({ ...current, [round]: publishedEvents }));
+        setActiveMacroAlerts(activatedAlerts); setPendingMacroAlerts([]);
+        if (activatedAlerts.length) setMacroAlertsByRound((current) => ({ ...current, [round]: activatedAlerts }));
+        setBaseRate(pricing.previewMacroMove.nextBaseRate); setPropertyIndex(pricing.previewMacroMove.nextPropertyIndex);
+        setExchangeRate(pricing.previewMacroMove.nextExchangeRate); setUnemploymentRate(pricing.previewMacroMove.nextUnemploymentRate);
+        setTeamAccounts((current) => current.map((team) => payRoundIncome(team, round, players.filter((player) => player.teamKey === team.key).length)));
+        if (joined && !teamMode) restoreStudentState(payRoundIncome(captureLocalAccount(), round));
+        setPhase('open');
       }
-    }
+      setStartIssueChoiceOpen(false);
+      pushNews(`${round}라운드 장 시작`, '뉴스의 발생 가능성이 거래 가격에 먼저 반영됐습니다. 결과가 기대보다 좋을지·나쁠지 판단해보세요. 분기 소득이 지급되었습니다.');
+      showToast({ title: `${round}라운드 시작 · 기대가격 반영`, message: '공개된 뉴스의 기대와 위험을 비교하세요.' });
+    } catch (error) {
+      setSyncStatus(`라운드 시작 실패: ${error.message}`);
+      showToast({ title: '라운드 시작을 확인해주세요.', message: error.message, tone: 'error' });
+      if (remoteRoomId) await refreshRemoteRoom().catch(() => {});
+    } finally { startRoundLockRef.current = false; }
   }
 
   async function handleCloseRound() {
-    if (roomExpired || phase !== 'open' || closeRoundLockRef.current) return;
-    closeRoundLockRef.current = true;
-    setRoundClosing(true);
-
+    if (roomExpired || !['open', 'closing'].includes(phase) || closeRoundLockRef.current) return;
+    closeRoundLockRef.current = true; setRoundClosing(true);
     try {
-
-    let latestStudentStates = studentStates;
-    if (remoteRoomId) {
-      try {
-        latestStudentStates = await fetchRemoteStudentStates(remoteRoomId);
-        setStudentStates(latestStudentStates);
-      } catch (error) {
-        setSyncStatus(`학생 계좌 확인 실패: ${error.message}`);
-      }
-    }
-
-    const eventsForResolution = currentRoundEvents.filter((event) => event.published);
-    // 먼저 실제 발생 여부를 판정하고, 실제로 발생한 카드 사이에서만 상충을 해결한다.
-    // 그래야 패배 카드를 막은 뒤 승자까지 확률 실패해 양쪽이 모두 사라지는 일이 없다.
-    const probabilityResolvedEvents = eventsForResolution.map((event) => ({
-      ...event,
-      didApply: Math.random() < (event.probability ?? DEFAULT_EVENT_PROBABILITY),
-    }));
-    const conflictOutcomeMap = getConflictOutcomeMap(probabilityResolvedEvents.filter((event) => event.didApply));
-    const initialResolvedEvents = probabilityResolvedEvents.map((event) => {
-      const conflictOutcome = conflictOutcomeMap[event.id];
-      const didApply = event.didApply && !conflictOutcome?.blocked;
-      const outcomeType = didApply
-        ? (Math.random() < EXPECTATION_WITHIN_SUCCESS_PROBABILITY ? 'expectation' : 'event')
-        : 'failed';
-      return {
-        ...event,
-        resolved: true,
-        didApply,
-        outcomeType,
-        conflictLabel: conflictOutcome?.label,
-        conflictWinnerTitle: conflictOutcome?.winnerTitle,
-        expectationTitle: `${event.title} 실제 발표 전 기대감 선반영`,
-        expectationDetail: '실제 이벤트가 확정되지는 않았지만, 투자자들이 가능성을 먼저 반영하면서 가격이 움직였습니다.',
-        failureTitle: conflictOutcome?.blocked ? `${event.title} 상충 이슈로 영향 제한` : event.failureTitle,
-        failureDetail: conflictOutcome?.blocked
-          ? `${conflictOutcome.label} 상황에서 '${conflictOutcome.winnerTitle}' 쪽 경향성이 더 강하게 확인되어 이 이슈는 가격에 반영되지 않았습니다.`
-          : event.failureDetail,
-      };
-    });
-
-    // Week 3 H — 반전 효과(reverse): 무산된 이슈 중 40% 확률, 라운드당 최대 1개
-    // 상충(conflict)으로 이미 막힌 이슈는 별도 사유가 있으므로 반전 후보에서 제외
-    const REVERSE_PROBABILITY = 0.4;
-    const REVERSE_FACTOR = -0.5;
-    let reverseRemaining = 1;
-    const reverseAdjustedEvents = initialResolvedEvents.map((event) => {
-      if (event.didApply) return event;
-      if (event.conflictLabel) return event;
-      if (reverseRemaining <= 0) return event;
-      if (Math.random() >= REVERSE_PROBABILITY) return event;
-      reverseRemaining -= 1;
-      return {
-        ...event,
-        outcomeType: 'reverse',
-        reverseFactor: REVERSE_FACTOR,
-        reverseTitle: `${event.title} 무산, 반대 흐름 부각`,
-        reverseDetail: `예상되던 이슈가 무산되면서, 시장 참여자들이 반대 방향 시나리오에 무게를 두기 시작했습니다. (영향 강도 ${Math.abs(REVERSE_FACTOR) * 100}%)`,
-      };
-    });
-
-    const appliedEventTypeCounts = getAppliedEventTypeCounts(reverseAdjustedEvents);
-    const resolvedEvents = reverseAdjustedEvents.map((event) => {
-      const repeatedCount = appliedEventTypeCounts[getEventKey(event)] ?? 0;
-      const repeatedVolatility = event.didApply && repeatedCount >= 2;
-      const isReverse = event.outcomeType === 'reverse';
-      const isExpectation = event.outcomeType === 'expectation';
-      let resolvedImpact = {};
-      if (event.didApply) {
-        resolvedImpact = repeatedVolatility
-          ? normalizeRepeatedEventImpact(event.impact, repeatedCount, assets)
-          : normalizeEventImpact(event.impact, assets);
-        if (isExpectation) {
-          resolvedImpact = Object.fromEntries(
-            Object.entries(resolvedImpact).map(([assetId, value]) => [
-              assetId,
-              Number((value * EXPECTATION_IMPACT_MULTIPLIER).toFixed(3)),
-            ]),
-          );
-        }
-      } else if (isReverse) {
-        const base = normalizeEventImpact(event.impact, assets);
-        const factor = event.reverseFactor ?? -0.5;
-        resolvedImpact = Object.fromEntries(
-          Object.entries(base).map(([assetId, value]) => [assetId, Number((value * factor).toFixed(3))]),
-        );
-      }
-      return {
-        ...event,
-        repeatedVolatility,
-        repeatedCount,
-        resolvedImpact,
-      };
-    });
-
-    const resolvedMacroAlerts = (activeMacroAlerts ?? []).map((alert) => ({
-      ...alert,
-      resolved: true,
-      didApply: true,
-      triggered: true,
-      outcomeType: 'macroAlert',
-      resolvedImpact: normalizeEventImpact(alert.impact ?? {}, assets),
-    }));
-    const allResolvedEvents = [...resolvedEvents, ...resolvedMacroAlerts];
-    setTriggeredEventsByRound((current) => ({
-      ...current,
-      [round]: resolvedEvents,
-    }));
-
-    // Week 2 K — 방 생성 시 부여된 이슈 강도 시드 적용 (모든 이슈 impact에 곱연산)
-    const issueIntensity = economicSeed?.issueIntensity ?? 1;
-    const rawEventImpact = applySizeFactor(combineResolvedImpacts(allResolvedEvents), assets);
-    const eventImpact = clampQuarterlyImpactMap(Object.fromEntries(
-      Object.entries(rawEventImpact).map(([assetId, value]) => [assetId, value * issueIntensity]),
-    ), assets);
-    const rawEventMacroImpact = combineEventMacroImpacts(allResolvedEvents);
-    const eventMacroImpact = Object.fromEntries(
-      Object.entries(rawEventMacroImpact).map(([key, value]) => [key, value * issueIntensity]),
-    );
-    const macroBaseline = openMacroContext?.round === round
-      ? openMacroContext
-      : {
-          round,
-          startBaseRate: baseRate,
-          startPropertyIndex: propertyIndex,
-          startExchangeRate: exchangeRate,
-          startUnemploymentRate: unemploymentRate,
-          randomMacroImpact: null,
-        };
-    const macroMove = createMacroMove({
-      baseRate: macroBaseline.startBaseRate,
-      propertyIndex: macroBaseline.startPropertyIndex,
-      exchangeRate: macroBaseline.startExchangeRate,
-      unemploymentRate: macroBaseline.startUnemploymentRate,
-      eventMacroImpact,
-      randomMacroImpact: macroBaseline.randomMacroImpact,
-    });
-    const nextBaseRate = macroMove.nextBaseRate;
-    // 카드에 직접 지정된 종목에는 같은 카드에서 파생된 거시 충격을 다시 얹지 않는다.
-    // 재무 민감도는 기업별 차이를 남기되 직접 충격의 35%를 넘지 않도록 제한한다.
-    const directAssetIds = getDirectlyAffectedAssetIds(allResolvedEvents);
-    const appliedMacroAssetImpact = excludeDirectAssetMacroImpact(macroMove.assetImpact, directAssetIds);
-    const rawFinancialImpact = getFinancialImpactMap(assets, macroMove, allResolvedEvents);
-    const financialImpact = limitFinancialImpactAgainstDirect(rawFinancialImpact, eventImpact, directAssetIds);
-    const combinedImpact = combineImpacts(eventImpact, appliedMacroAssetImpact, financialImpact);
-    const directNegativeCounts = allResolvedEvents.reduce((acc, event) => {
-      if (!event.didApply) return acc;
-      Object.entries(event.impact ?? {}).forEach(([assetId, value]) => {
-        const asset = assets.find((item) => item.id === assetId);
-        if (asset?.type === 'stock' && value <= STRONG_NEGATIVE_IMPACT) {
-          acc[assetId] = (acc[assetId] ?? 0) + 1;
-        }
-      });
-      return acc;
-    }, {});
-    const negativeStreakByAsset = Object.fromEntries(
-      assets.map((asset) => {
-        const stressCount = directNegativeCounts[asset.id] ?? 0;
-        return [asset.id, stressCount >= 2 ? (asset.negativeStreak ?? 0) + 1 : 0];
-      }),
-    );
-
-    setBaseRate(nextBaseRate);
-    setPropertyIndex(macroMove.nextPropertyIndex);
-    setExchangeRate(macroMove.nextExchangeRate);
-    setUnemploymentRate(macroMove.nextUnemploymentRate);
-    setOpenMacroContext(null);
-
-    // ── 거시지표 트리거 감지: 임계점 돌파 시 다음 라운드 이슈로 자동 발동 ──
-    // Week 2 K — 시드 기반 트리거 민감도 적용 (1보다 크면 더 빨리 발동)
-    const triggerSensitivity = economicSeed?.triggerSensitivity ?? 1;
-    const macroTriggerSnapshot = {
-      baseRate: nextBaseRate,
-      propertyIndex: macroMove.nextPropertyIndex,
-      exchangeRate: macroMove.nextExchangeRate,
-      unemploymentRate: macroMove.nextUnemploymentRate,
-    };
-    const triggerResult = detectMacroTriggers(
-      applyTriggerSensitivity(
-        macroTriggerSnapshot,
-        triggerSensitivity,
-      ),
-      triggerCooldowns,
-    );
-    setTriggerCooldowns(triggerResult.nextCooldowns);
-    let nextPendingMacroAlerts = [];
-    // Week 4 §2.4 — 트리거 결과는 이슈 슬롯이 아닌 거시 경보 채널로 보낸다 (다음 라운드 시작 시 활성화)
-    if (triggerResult.fired.length > 0) {
-      nextPendingMacroAlerts = triggerResult.fired
-        .map((id) => scenarioEvents.find((event) => event.id === id))
-        .filter(Boolean)
-        .map((event) => {
-          const issueOption = event.issueOptions[Math.floor(Math.random() * event.issueOptions.length)];
-          const triggerDefinition = MACRO_TRIGGERS.find((item) => item.id === event.id);
-          const observedValue = triggerDefinition ? macroTriggerSnapshot[triggerDefinition.valueKey] : null;
-          return {
-            ...event,
-            ...issueOption,
-            uniqueId: `${event.id}-macroAlert-${Date.now()}`,
-            triggered: true,
-            outcomeType: 'macroAlert',
-            triggerReason: triggerDefinition
-              ? `${triggerDefinition.metric} ${Number(observedValue).toLocaleString('ko-KR')}${triggerDefinition.unit} · 발동 기준 ${triggerDefinition.threshold}`
-              : event.detail,
-          };
-        });
-    }
-    setPendingMacroAlerts(nextPendingMacroAlerts);
-
-
-    const delistedAssets = round >= DELISTING_START_ROUND
-      ? assets
-          .filter((asset) => asset.type === 'stock' && !asset.delisted && (negativeStreakByAsset[asset.id] ?? 0) >= 2)
-          .filter(() => Math.random() < DELISTING_PROBABILITY)
-          .map((asset) => ({ id: asset.id, name: asset.name }))
-      : [];
-
-    const passiveImpact = Object.fromEntries(
-      assets.map((asset) => [asset.id, asset.delisted ? 0 : getPassiveMarketMove(asset, volatilityMode)]),
-    );
-    const impactBreakdown = buildImpactBreakdown(
-      assets,
-      eventImpact,
-      appliedMacroAssetImpact,
-      financialImpact,
-      passiveImpact,
-    );
-    const nextAssets = moveAssetsLocally(
-      assets,
-      combinedImpact,
-      delistedAssets.map((asset) => asset.id),
-      round,
-      macroMove,
-      negativeStreakByAsset,
-      volatilityMode,
-      passiveImpact,
-    );
-    const depositInterest = Math.round(deposit * (getDepositRate(nextBaseRate) / 100 / 4));
-    const nextDeposit = deposit + depositInterest;
-    // 팀 모드: 팀별 채권 이자 로그를 수집하기 위한 컨테이너
-    const teamBondInterestLogs = [];
-    const nextTeamAccounts = teamAccounts.map((team) => {
-      const cleanTeam = cleanTeamTradeLock(team);
-      if (cleanTeam.bankrupt) return cleanTeam;
-      const teamDepositInterest = Math.round(cleanTeam.deposit * (getDepositRate(nextBaseRate) / 100 / 4));
-      const nextTeamDeposit = cleanTeam.deposit + teamDepositInterest;
-      // 채권 라운드별 단리 이자 (팀 모드) - 가격 변동 후 자산 정의 기준
-      const teamBondResult = computeBondInterest(cleanTeam.portfolio, nextAssets);
-      const teamBondInterest = teamBondResult.totalInterest;
-      const nextTeamCash = cleanTeam.cash + teamBondInterest;
-      if (teamBondInterest > 0) {
-        teamBondInterestLogs.push({ teamKey: cleanTeam.key, teamName: cleanTeam.name, breakdown: teamBondResult.breakdown });
-      }
-      const nextTeamHoldingsValue = getPortfolioValue(cleanTeam.portfolio, nextAssets);
-      const nextTeamTotalAsset = nextTeamCash + nextTeamDeposit + nextTeamHoldingsValue;
-      const nextNegativeRounds = nextTeamCash < 0 || nextTeamCash + nextTeamDeposit < 0 || nextTeamTotalAsset < 0 ? (cleanTeam.negativeRounds ?? 0) + 1 : 0;
-      const bankrupt = nextNegativeRounds >= 2;
-      return {
-        ...cleanTeam,
-        cash: bankrupt ? 0 : nextTeamCash,
-        deposit: bankrupt ? 0 : nextTeamDeposit,
-        depositInterestEarned: bankrupt ? cleanTeam.depositInterestEarned : cleanTeam.depositInterestEarned + teamDepositInterest,
-        portfolio: bankrupt ? {} : cleanTeam.portfolio,
-        tradeHolder: null,
-        tradeHolderExpiresAt: null,
-        negativeRounds: nextNegativeRounds,
-        bankrupt,
-      };
-    });
-
-    setAssets(nextAssets);
-    setDeposit(nextDeposit);
-    setTeamAccounts(nextTeamAccounts);
-    const bankruptedTeams = nextTeamAccounts
-      .filter((team) => team.bankrupt && !teamAccounts.find((item) => item.key === team.key)?.bankrupt)
-      .map((team) => team.name);
-    if (depositInterest > 0) {
-      setDepositInterestEarned((current) => current + depositInterest);
-      addTradeLog('예금 이자', `${round}라운드 분기 복리 이자 +${formatWon(depositInterest)}`);
-    }
-    // 채권 라운드별 단리 이자 (솔로 모드)
-    if (!teamMode) {
-      const soloBondResult = computeBondInterest(portfolio, nextAssets);
-      if (soloBondResult.totalInterest > 0) {
-        setCash((current) => current + soloBondResult.totalInterest);
-        for (const entry of soloBondResult.breakdown) {
-          addTradeLog(
-            '채권 이자',
-            `${round}라운드 ${entry.name} ${entry.shares}주 액면가 기준 단리 +${formatWon(entry.interest)} (쿠폰 ${(entry.rate * 100).toFixed(1)}%)`,
-          );
+      let bundle = null;
+      let run = localCloseRunRef.current;
+      if (remoteRoomId) {
+        run = await beginRemoteClassClose(remoteRoomId, round);
+        if (run.closed) { await refreshRemoteRoom(); return; }
+        setPhase('closing');
+        bundle = await fetchRemoteRoomById(remoteRoomId);
+        if (!bundle) throw new Error('잠긴 수업 방을 불러올 수 없습니다. 다시 시도하세요.');
+      } else {
+        setPhase('closing');
+        if (!run || run.round !== round) {
+          run = { round, seed: crypto.randomUUID(), now: Date.now() };
+          localCloseRunRef.current = run;
         }
       }
-    } else {
-      // 팀 모드: 본인이 속한 팀의 채권 이자 로그만 표시
-      const myTeamLog = teamBondInterestLogs.find((entry) => entry.teamKey === selectedTeamKey);
-      if (myTeamLog) {
-        for (const entry of myTeamLog.breakdown) {
-          addTradeLog(
-            '채권 이자',
-            `${round}라운드 ${entry.name} ${entry.shares}주 액면가 기준 단리 +${formatWon(entry.interest)} (쿠폰 ${(entry.rate * 100).toFixed(1)}%)`,
-          );
-        }
-      }
-    }
-
-    // 지정 배당일의 장 마감 보유 수량으로 정산한다.
-    const isDividendRound = DIVIDEND_ROUNDS.includes(round);
-    const mergedExDividend = {};
-    const dividendBreakdown = [];
-    let localDividendAmount = 0;
-    let localDividendLogsForRound = [];
-    let nextStudentStatesAfterDividend = teamMode ? latestStudentStates : latestStudentStates.map((state) => {
-      const currentPortfolio = state.portfolio ?? {};
-      const alreadyPaid = Number(state.lastDividendRound ?? 0) === round;
-      const payout = alreadyPaid
-        ? { totalDividend: 0, exDividendByAsset: {}, breakdown: [] }
-        : computeDividendPayout(currentPortfolio, nextAssets, round);
-      const dividendLogs = buildDividendLogs(payout.breakdown, round, state.tradeLogs ?? []);
-      mergeExDividendDrops(mergedExDividend, payout.exDividendByAsset);
-      return {
-        ...state,
-        cash: Number(state.cash ?? 0) + payout.totalDividend,
-        lastDividendRound: isDividendRound ? round : Number(state.lastDividendRound ?? 0),
-        tradeLogs: [...dividendLogs, ...(state.tradeLogs ?? [])],
-        updatedAt: Date.now(),
-      };
-    });
-
-    const nextTeamAccountsAfterDividend = nextTeamAccounts.map((team) => {
-      const currentPortfolio = team.portfolio ?? {};
-      const alreadyPaid = Number(team.lastDividendRound ?? 0) === round;
-      const payout = team.bankrupt || alreadyPaid
-        ? { totalDividend: 0, exDividendByAsset: {}, breakdown: [] }
-        : computeDividendPayout(currentPortfolio, nextAssets, round);
-      mergeExDividendDrops(mergedExDividend, payout.exDividendByAsset);
-      if (team.key === selectedTeamKey) dividendBreakdown.push(...payout.breakdown);
-      return {
-        ...team,
-        cash: Number(team.cash ?? 0) + payout.totalDividend,
-        lastDividendRound: isDividendRound ? round : Number(team.lastDividendRound ?? 0),
-      };
-    });
-
-    if (teamMode && dividendBreakdown.length) {
-      const teamDividendLogs = buildDividendLogs(dividendBreakdown, round, tradeLogs);
-      setTradeLogs((current) => [...teamDividendLogs, ...current]);
-    }
-
-    // 로컬 개인 연습 또는 현재 접속 학생 화면도 즉시 같은 결과를 반영한다.
-    if (!teamMode && joined) {
-      const localPayout = lastDividendRound === round
-        ? { totalDividend: 0, exDividendByAsset: {}, breakdown: [] }
-          : computeDividendPayout(portfolio, nextAssets, round);
-      const localDividendLogs = buildDividendLogs(localPayout.breakdown, round, tradeLogs);
-      localDividendLogsForRound = localDividendLogs;
-      localDividendAmount = localPayout.totalDividend;
-      mergeExDividendDrops(mergedExDividend, localPayout.exDividendByAsset);
-      dividendBreakdown.push(...localPayout.breakdown);
-      if (isDividendRound) setLastDividendRound(round);
-      if (localPayout.totalDividend > 0) setCash((current) => current + localPayout.totalDividend);
-      if (localDividendLogs.length) setTradeLogs((current) => [...localDividendLogs, ...current]);
-
-      if (remoteRoomId && !nextStudentStatesAfterDividend.some((state) => Number(state.studentNumber) === Number(studentNumber))) {
-        nextStudentStatesAfterDividend = [
-          ...nextStudentStatesAfterDividend,
-          {
-            studentNumber: Number(studentNumber),
-            nickname: nickname.trim(),
-            authUserId: studentAuthUserId,
-            passcodeHash: studentPasscodeHash,
-            teamKey: '',
-            cash: cash + localPayout.totalDividend,
-            deposit,
-            depositPrincipal,
-            depositInterestEarned,
-            portfolio: { ...portfolio },
-            lastDividendRound: isDividendRound ? round : lastDividendRound,
-            tradeLogs: [...localDividendLogs, ...tradeLogs],
-            roundLogs,
-            roundNotes,
-            roundReflections,
-            reflection,
-            salaryPaidRounds,
-            initialCapitalGranted,
-            updatedAt: Date.now(),
-          },
-        ];
-      }
-    }
-
-    const nextAssetsAfterDividend = applyExDividendDrop(nextAssets, mergedExDividend);
-    setAssets(nextAssetsAfterDividend);
-    setStudentStates(nextStudentStatesAfterDividend);
-    setTeamAccounts(nextTeamAccountsAfterDividend);
-
-    // ── Week 4 §2.2: 물가지수(인플레이션) 갱신 — 라운드 N 종료 시점 ──
-    //   분기당 기본 1% + α (수요견인 / 이슈 / 거시) × 시드 D
-    //   "다 같이 돈을 많이 벌면 물가가 더 빨리 오른다"는 수요견인 메커니즘.
-    let nextPriceIndexValue = priceIndex;
-    let aggregateReturnForRound = previousAggregateReturn;
-    let demandPullDeltaForRound;
-    let nextDemandPullCumulativeValue;
-    {
-      const activeTeamAccounts = teamMode
-        ? nextTeamAccountsAfterDividend.filter((team) => players.some((player) => player.teamKey === team.key))
-        : [];
-      const individualStudentNumbers = new Set([
-        ...(players ?? []).map((player) => Number(player.studentNumber)),
-        ...nextStudentStatesAfterDividend.map((state) => Number(state.studentNumber)),
-      ].filter((studentNumberValue) => Number.isInteger(studentNumberValue) && studentNumberValue > 0));
-      const hasParticipants = teamMode ? activeTeamAccounts.length > 0 : individualStudentNumbers.size > 0;
-      // 누적 원금: 개인전은 학생 수 기준, 모둠전은 모둠별 초기자본 + 실제 구성원별 생활소득 기준
-      const investedPerHead = getInvestedPrincipal({ gameStarted: true, round, phase: 'closed' });
-      const aggregatePrincipal = teamMode
-        ? activeTeamAccounts.reduce((sum, team) => {
-            const teamMemberCount = players.filter((player) => player.teamKey === team.key).length;
-            return sum + getInvestedPrincipal({
-              gameStarted: true,
-              round,
-              phase: 'closed',
-              memberCount: teamMemberCount,
-            });
-          }, 0)
-        : investedPerHead * individualStudentNumbers.size;
-      // 총 자산: 라운드 종료 시점 가격 기준 — 개인전은 마감 후 학생 계좌 상태를 우선 사용
-      const aggregateNetWorth = teamMode
-        ? activeTeamAccounts.reduce((sum, team) => sum + getTotalAsset({
-            cash: team.cash ?? 0,
-            deposit: team.deposit ?? 0,
-            portfolio: team.portfolio ?? {},
-            assets: nextAssetsAfterDividend,
-          }), 0)
-        : (() => {
-            const stateByNumber = new Map(
-              nextStudentStatesAfterDividend.map((state) => [Number(state.studentNumber), state]),
-            );
-            const seen = new Set();
-            const playerTotal = (players ?? []).reduce((sum, player) => {
-              const studentNumberKey = Number(player.studentNumber);
-              const state = stateByNumber.get(studentNumberKey);
-              if (state) {
-                seen.add(studentNumberKey);
-                return sum + getTotalAsset({
-                  cash: Number(state.cash ?? 0),
-                  deposit: Number(state.deposit ?? 0),
-                  portfolio: state.portfolio ?? {},
-                  assets: nextAssetsAfterDividend,
-                });
-              }
-              return sum + (player.totalAsset ?? INITIAL_CASH);
-            }, 0);
-            const extraStateTotal = nextStudentStatesAfterDividend
-              .filter((state) => !seen.has(Number(state.studentNumber)))
-              .reduce((sum, state) => sum + getTotalAsset({
-                cash: Number(state.cash ?? 0),
-                deposit: Number(state.deposit ?? 0),
-                portfolio: state.portfolio ?? {},
-                assets: nextAssetsAfterDividend,
-              }), 0);
-            return playerTotal + extraStateTotal;
-          })();
-      aggregateReturnForRound = hasParticipants && aggregatePrincipal > 0
-        ? (aggregateNetWorth / aggregatePrincipal) - 1
-        : (previousAggregateReturn ?? 0);
-      const aggregateReturnDelta = aggregateReturnForRound - (previousAggregateReturn ?? 0);
-      // 수요견인: 직전 대비 +5% 수익 → +0.5%p 추가 인플레, 손실 라운드에서는 0으로 클램프
-      const demandPullInflation = Math.max(0, aggregateReturnDelta) * DEMAND_PULL_COEF;
-
-      // 이슈 영향 (실제 발생한 inflation-cool / inflation-rebound 만)
-      const issueInflationDelta = resolvedEvents.reduce((sum, ev) => {
-        if (!ev.didApply) return sum;
-        const eventKey = getEventKey(ev);
-        if (eventKey === 'inflation-cool') return sum - 0.003;
-        if (eventKey === 'inflation-rebound') return sum + 0.008;
-        return sum;
-      }, 0);
-
-      // 거시 영향: 저금리(돈 풀림) / 고환율(수입물가) / 저실업률(임금상승)
-      const macroInflationDelta =
-          (nextBaseRate < 1.0 ? 0.002 : 0)
-        + (nextBaseRate > 7.0 ? -0.001 : 0)
-        + (macroMove.nextExchangeRate > 1500 ? 0.002 : 0)
-        + (macroMove.nextUnemploymentRate < 2.5 ? 0.003 : 0);
-
-      const seedD = economicSeed?.inflationSensitivity ?? 1.0;
-      const rawInflation = BASE_INFLATION_RATE + demandPullInflation + issueInflationDelta + macroInflationDelta;
-      const totalRoundInflation = Math.max(MIN_INFLATION_FLOOR, rawInflation * seedD);
-      nextPriceIndexValue = priceIndex * (1 + totalRoundInflation);
-      setPriceIndex(nextPriceIndexValue);
-      setPreviousAggregateReturn(aggregateReturnForRound);
-      // Phase C — 라운드별 수요견인 인플레이션 누적 (시드 D 적용 후 실제 기여분)
-      //   기본 인플레가 floor에 의해 끌어올려진 경우, 수요견인분도 그 비율만큼 잘려나가게 정확히 산정.
-      const demandPullEffective = totalRoundInflation > 0 && rawInflation > 0
-        ? totalRoundInflation * (demandPullInflation * seedD / (rawInflation * seedD))
-        : 0;
-      demandPullDeltaForRound = demandPullEffective;
-      nextDemandPullCumulativeValue = demandPullCumulative + demandPullEffective;
-      setDemandPullCumulative(nextDemandPullCumulativeValue);
-    }
-
-    const roundResult = {
-      round,
-      events: resolvedEvents,
-      macroAlerts: resolvedMacroAlerts,
-      delistedAssets,
-      macroMove,
-      impactBreakdown,
-      priceIndex: nextPriceIndexValue,
-      aggregateReturn: aggregateReturnForRound,
-      demandPullDelta: demandPullDeltaForRound,
-      demandPullCumulative: nextDemandPullCumulativeValue,
-    };
-    setRoundResults((current) => [
-      ...current.filter((result) => Number(result.round) !== Number(round)),
-      roundResult,
-    ].sort((a, b) => a.round - b.round));
-    setLatestRoundSummary({ ...roundResult });
-    // Week 4 §4.8 — 거시 시계열에 이번 라운드 스냅샷 추가
-    {
-      const demandPullDeltaSnap = demandPullDeltaForRound;
-      const hasMacroAlertSnap = Array.isArray(activeMacroAlerts) && activeMacroAlerts.length > 0;
-      setMacroTimeline((current) => [
-        ...current.filter((point) => point.round !== round),
-        {
-          round,
-          baseRate: nextBaseRate,
-          propertyIndex: macroMove.nextPropertyIndex,
-          exchangeRate: macroMove.nextExchangeRate,
-          unemploymentRate: macroMove.nextUnemploymentRate,
-          priceIndex: nextPriceIndexValue,
-          aggregateReturn: aggregateReturnForRound,
-          demandPullDelta: demandPullDeltaSnap,
-          hasMacroAlert: hasMacroAlertSnap,
-        },
-      ].sort((a, b) => a.round - b.round));
-    }
-    setPhase('closed');
-    const selectedTeamAfterRound = nextTeamAccountsAfterDividend.find((team) => team.key === selectedTeamKey) ?? activeTeam;
-    const localBondInterest = teamMode ? 0 : computeBondInterest(portfolio, nextAssets).totalInterest;
-    const logCash = teamMode ? selectedTeamAfterRound.cash : cash + localBondInterest + localDividendAmount;
-    const logDeposit = teamMode ? selectedTeamAfterRound.deposit : nextDeposit;
-    const logPortfolio = teamMode ? selectedTeamAfterRound.portfolio : portfolio;
-    // Week 2 E — 라운드 로그는 배당락 적용 후 자산 가격 기준으로 산정
-    const assetsForLog = nextAssetsAfterDividend ?? nextAssets;
-    const buildAccountRoundLog = ({
-      accountCash,
-      accountDeposit,
-      accountPortfolio,
-      accountTradeLogs = [],
-      accountRoundNotes = {},
-      accountRoundReflections = {},
-      memberCount = 1,
-    }) => {
-      const performanceSnapshot = buildAccountPerformanceSnapshot({
-        cash: accountCash,
-        deposit: accountDeposit,
-        portfolio: accountPortfolio,
-        assets: assetsForLog,
-        investedPrincipal: getInvestedPrincipal({
-          gameStarted: true,
-          round,
-          phase: 'closed',
-          memberCount,
-        }),
-        priceIndex: nextPriceIndexValue,
+      const marketAssets = bundle?.assets ?? assets;
+      const context = bundle?.room.open_macro_context ?? openMacroContext;
+      if (context?.rulesVersion !== RULES_VERSION) throw new Error('이전 규칙으로 시작한 라운드입니다. 새 수업 방에서 개편 규칙을 시작하세요.');
+      const participants = bundle?.players ?? players;
+      const mode = bundle ? bundle.room.mode === 'team' : teamMode;
+      const pendingEvents = [...(bundle ? (groupEventsByRound(bundle.events)[round] ?? []) : currentRoundEvents)].sort((a, b) => a.id.localeCompare(b.id));
+      const alerts = bundle?.room.active_macro_alerts ?? activeMacroAlerts;
+      const random = seededRandom(run.seed);
+      const resolvedEvents = resolveRoundScenario(pendingEvents.filter((event) => event.published), pendingEvents.filter((event) => event.published).map((event) => random() < (event.probability ?? DEFAULT_EVENT_PROBABILITY)), marketAssets);
+      const pricing = priceRoundScenario({ assets: marketAssets, events: resolvedEvents, alerts, baseline: context, economicSeed });
+      const macroMove = pricing.macroMove;
+      const correction = expectationCorrection(pricing.totalImpact, context.expectedImpact);
+      const passive = Object.fromEntries(marketAssets.map((asset) => [asset.id, asset.delisted ? 0 : getPassiveMarketMove(asset, context.volatilityMode ?? volatilityMode, random)]));
+      const impactBreakdown = Object.fromEntries(marketAssets.map((asset) => [asset.id, {
+        direct: correction[asset.id] ?? 0, macro: 0, financial: 0,
+        passive: (passive[asset.id] ?? 0) * (1 + (correction[asset.id] ?? 0)),
+        total: (1 + (correction[asset.id] ?? 0)) * (1 + (passive[asset.id] ?? 0)) - 1,
+      }]));
+      const negativeStreaks = Object.fromEntries(marketAssets.map((asset) => {
+        const adverse = resolvedEvents.filter((event) => event.didApply && (event.impact[asset.id] ?? 0) <= STRONG_NEGATIVE_IMPACT).length;
+        return [asset.id, adverse >= 2 ? (asset.negativeStreak ?? 0) + 1 : 0];
+      }));
+      const delistedAssets = round < DELISTING_START_ROUND ? [] : marketAssets.filter((asset) => asset.type === 'stock' && !asset.delisted && negativeStreaks[asset.id] >= 2 && random() < DELISTING_PROBABILITY).map(({ id, name }) => ({ id, name }));
+      const beforeDividend = moveAssetsLocally(marketAssets, Object.fromEntries(Object.entries(impactBreakdown).map(([id, row]) => [id, row.total])), delistedAssets.map((asset) => asset.id), round, macroMove, negativeStreaks, volatilityMode, Object.fromEntries(marketAssets.map((asset) => [asset.id, 0])))
+        .map((asset) => ({ ...asset, openingReferencePrice: null }));
+      const finalAssets = exDividendAssets(beforeDividend, round);
+      const inflationBreakdown = computeQuarterInflation({
+        baseRate: context.startBaseRate, exchangeMove: macroMove.exchangeMove,
+        unemploymentDelta: macroMove.unemploymentDelta,
+        eventKeys: resolvedEvents.filter((event) => event.didApply).map(getEventKey), sensitivity: economicSeed?.inflationSensitivity ?? 1,
       });
-      return buildRoundLog({
-        round,
-        now: Date.now(),
-        totalAsset: performanceSnapshot.totalAsset,
-        holdings: getHoldingSummary(accountPortfolio, assetsForLog),
-        events: resolvedEvents.map((event) => `${event.title}: ${getResultLabel(event, false)}`).join(' / '),
-        ...performanceSnapshot,
-        tradeLogsThisRound: getRoundTradeLogs(accountTradeLogs, round),
-        roundNote: accountRoundNotes?.[round] ?? '',
-        checkpointReflection: accountRoundReflections?.[round] ?? null,
-        eventAnalysis: resolvedEvents,
-        macroAlerts: resolvedMacroAlerts,
-        macroMove,
-        impactBreakdown,
-        delistedAssets,
-        priceIndex: nextPriceIndexValue,
+      const nextPriceIndex = Number(bundle?.room.price_index ?? priceIndex) * (1 + inflationBreakdown.rate);
+      let states = bundle?.studentStates ?? studentStates;
+      if (!remoteRoomId && joined) states = [...states.filter((state) => Number(state.studentNumber) !== Number(studentNumber)), captureLocalAccount()];
+      const settle = (account) => settleAccount(account, { round, assets: beforeDividend, annualRatePercent: context.depositAnnualRate });
+      const teams = (bundle?.teams ?? teamAccounts).map((team) => {
+        if (!mode) return team;
+        const next = settle(team);
+        const total = getTotalAsset({ ...next, assets: finalAssets });
+        const negativeRounds = next.cash < 0 || total < 0 ? (next.negativeRounds ?? 0) + 1 : 0;
+        return negativeRounds >= 2 ? { ...next, cash: 0, deposit: 0, portfolio: {}, bankrupt: true, negativeRounds } : { ...next, negativeRounds };
       });
-    };
-    const localTeamMemberCount = teamMode
-      ? players.filter((player) => player.teamKey === selectedTeamAfterRound.key).length
-      : 1;
-    const localRoundLog = buildAccountRoundLog({
-      accountCash: logCash,
-      accountDeposit: logDeposit,
-      accountPortfolio: logPortfolio,
-      accountTradeLogs: [...localDividendLogsForRound, ...tradeLogs],
-      accountRoundNotes: roundNotes,
-      accountRoundReflections: roundReflections,
-      memberCount: Math.max(1, localTeamMemberCount),
-    });
-    setRoundLogs((current) => [
-      localRoundLog,
-      ...current.filter((item) => item.round !== round),
-    ].sort((a, b) => a.round - b.round));
-    nextStudentStatesAfterDividend = nextStudentStatesAfterDividend.map((state) => {
-      const account = teamMode
-        ? nextTeamAccountsAfterDividend.find((team) => team.key === state.teamKey)
-        : state;
-      if (!account) return state;
-      const accountRoundLog = buildAccountRoundLog({
-        accountCash: Number(account.cash ?? 0),
-        accountDeposit: Number(account.deposit ?? 0),
-        accountPortfolio: account.portfolio ?? {},
-        accountTradeLogs: state.tradeLogs ?? [],
-        accountRoundNotes: state.roundNotes ?? {},
-        accountRoundReflections: state.roundReflections ?? {},
-        memberCount: teamMode
-          ? Math.max(1, players.filter((player) => player.teamKey === account.key).length)
-          : 1,
+      states = states.map((state) => mode ? state : settle(state));
+      const accountRows = mode ? teams.filter((team) => participants.some((player) => player.teamKey === team.key)) : states;
+      const principal = accountRows.reduce((sum, account) => sum + (account.contributedPrincipal || INITIAL_CASH + ROUND_SALARY * (account.salaryPaidRounds ?? []).length), 0);
+      const total = accountRows.reduce((sum, account) => sum + getTotalAsset({ ...account, assets: finalAssets }), 0);
+      const aggregateReturn = principal > 0 ? total / principal - 1 : 0;
+      const triggerResult = detectMacroTriggers(applyTriggerSensitivity({ baseRate: macroMove.nextBaseRate, propertyIndex: macroMove.nextPropertyIndex, exchangeRate: macroMove.nextExchangeRate, unemploymentRate: macroMove.nextUnemploymentRate }, economicSeed?.triggerSensitivity ?? 1), bundle?.room.trigger_cooldowns ?? triggerCooldowns);
+      const pending = triggerResult.fired.map((id) => scenarioEvents.find((event) => event.id === id)).filter(Boolean).map((event) => ({
+        ...event, ...event.issueOptions[Math.floor(random() * event.issueOptions.length)], uniqueId: `${event.id}:${round}:trigger`, triggered: true, outcomeType: 'macroAlert', triggerReason: event.principle,
+      }));
+      const result = {
+        round, events: resolvedEvents, macroAlerts: alerts, macroMove, delistedAssets, impactBreakdown,
+        priceIndex: nextPriceIndex, aggregateReturn, demandPullDelta: 0, demandPullCumulative: 0, inflationBreakdown,
+        pricing: { expectedImpact: context.expectedImpact, actualImpact: pricing.totalImpact, correction, rulesVersion: RULES_VERSION },
+      };
+      const roundLog = (account) => buildRoundLog({
+        round, now: run.now, ...buildAccountPerformanceSnapshot({ ...account, assets: finalAssets,
+          investedPrincipal: account.contributedPrincipal || INITIAL_CASH + ROUND_SALARY * (account.salaryPaidRounds ?? []).length, priceIndex: nextPriceIndex }),
+        holdings: getHoldingSummary(account.portfolio, finalAssets), events: resolvedEvents.map((event) => `${event.title}: ${getResultLabel(event, false)}`).join(' / '),
+        tradeLogsThisRound: getRoundTradeLogs(account.tradeLogs, round), roundNote: account.roundNotes?.[round] ?? '',
+        checkpointReflection: account.roundReflections?.[round] ?? null, eventAnalysis: resolvedEvents, macroAlerts: alerts,
+        macroMove, impactBreakdown, delistedAssets, priceIndex: nextPriceIndex,
       });
-      return {
-        ...state,
-        roundLogs: [
-          accountRoundLog,
-          ...(state.roundLogs ?? []).filter((item) => Number(item.round) !== Number(round)),
-        ].sort((a, b) => a.round - b.round),
-        updatedAt: Date.now(),
+      const withLog = (account) => ({ ...account, roundLogs: [roundLog(account), ...(account.roundLogs ?? []).filter((log) => log.round !== round)].sort((a, b) => a.round - b.round) });
+      const finalTeams = mode ? teams.map(withLog) : teams;
+      const finalStates = states.map((state) => {
+        if (!mode) return withLog(state);
+        const team = finalTeams.find((item) => item.key === state.teamKey);
+        return team ? { ...state, roundLogs: team.roundLogs } : state;
+      });
+      const roomPatch = {
+        base_rate: macroMove.nextBaseRate, property_index: macroMove.nextPropertyIndex, exchange_rate: macroMove.nextExchangeRate,
+        unemployment_rate: macroMove.nextUnemploymentRate, trigger_cooldowns: triggerResult.nextCooldowns,
+        pending_macro_alerts: pending, active_macro_alerts: alerts,
       };
-    });
-    setStudentStates(nextStudentStatesAfterDividend);
-    const reverseEvent = resolvedEvents.find((event) => event.outcomeType === 'reverse');
-    const expectationEvent = resolvedEvents.find((event) => event.outcomeType === 'expectation');
-    const failedEvents = resolvedEvents.filter((event) => !event.didApply && event.outcomeType !== 'reverse');
-    if (bankruptedTeams.length) {
-      pushNews('모둠 파산 발생', `${bankruptedTeams.join(', ')} 계좌가 2라운드 연속 잔고 문제로 파산 처리되었습니다.`);
-    } else if (delistedAssets.length) {
-      pushNews('상장폐지 발생', `${delistedAssets.map((asset) => asset.name).join(', ')} 거래가 중단되었습니다. 한 종목 집중 투자의 위험이 현실화됐습니다.`);
-    } else if (reverseEvent) {
-      pushNews(reverseEvent.reverseTitle, reverseEvent.reverseDetail);
-    } else if (expectationEvent) {
-      pushNews(expectationEvent.expectationTitle, expectationEvent.expectationDetail);
-    } else if (failedEvents.length) {
-      pushNews(failedEvents[0].failureTitle, failedEvents[0].failureDetail);
-    } else {
-      pushNews(`${round}라운드 장 마감`, '등록된 이슈가 실제 이벤트로 확인되어 장 마감 가격에 반영되었습니다.');
-    }
-    const studentStateByNumber = new Map(
-      nextStudentStatesAfterDividend.map((state) => [Number(state.studentNumber), state]),
-    );
-    const nextPlayersAfterDividend = players.map((player) => {
-      const state = !teamMode ? studentStateByNumber.get(Number(player.studentNumber)) : null;
-      const totalAsset = state
-        ? getTotalAsset({
-            cash: state.cash ?? 0,
-            deposit: state.deposit ?? 0,
-            portfolio: state.portfolio ?? {},
-            assets: nextAssetsAfterDividend,
-          })
-        : player.totalAsset ?? Math.round(INITIAL_CASH * (1 + (player.returnRate ?? 0) / 100));
-      return {
-        ...player,
-        cash: state ? state.cash : player.cash,
-        deposit: state ? state.deposit : player.deposit,
-        totalAsset,
-        returnRate: getInvestmentReturnRate(
-          totalAsset,
-          getInvestedPrincipal({ gameStarted: true, round, phase: 'closed' }),
-        ),
-      };
-    });
-    setPlayers(nextPlayersAfterDividend);
-    showToast({
-      id: `${remoteRoomId || `local-${roomPin}`}:${round}:closed`,
-      title: `${round}라운드가 종료되었습니다.`,
-      message: round === totalRounds ? '최종 자기평가를 작성해주세요.' : '라운드 메모를 작성해주세요.',
-      tone: 'success',
-      duration: 5000,
-    });
-    if (round === totalRounds) {
-      setFinalResultsOpen(true);
-    }
-
-    if (remoteRoomId) {
-      try {
-        await Promise.all([
-          updateRemoteRoom(remoteRoomId, {
-            phase: 'closed',
-            base_rate: nextBaseRate,
-            property_index: macroMove.nextPropertyIndex,
-            exchange_rate: macroMove.nextExchangeRate,
-            unemployment_rate: macroMove.nextUnemploymentRate,
-            price_index: nextPriceIndexValue,
-            demand_pull_cumulative: nextDemandPullCumulativeValue,
-            open_macro_context: {},
-            trigger_cooldowns: triggerResult.nextCooldowns,
-            pending_macro_alerts: nextPendingMacroAlerts,
-            active_macro_alerts: resolvedMacroAlerts,
-          }),
-          upsertRemoteRoundResult(remoteRoomId, roundResult),
-          upsertRemoteAssets(remoteRoomId, nextAssetsAfterDividend),
-          updateRemoteIssues(remoteRoomId, resolvedEvents, round),
-          upsertRemoteTeamAccounts(remoteRoomId, nextTeamAccountsAfterDividend),
-          ...nextStudentStatesAfterDividend.map((state) => upsertRemoteStudentState(remoteRoomId, state)),
-          ...nextPlayersAfterDividend.map((player) => upsertRemotePlayer(remoteRoomId, player)),
-        ]);
-      } catch (error) {
-        setSyncStatus(`장 마감 저장 실패: ${error.message}`);
+      if (remoteRoomId) {
+        await commitRemoteClassClose(remoteRoomId, { round, assets: finalAssets, events: resolvedEvents, states: finalStates, teams: finalTeams, result, roomPatch });
+        await refreshRemoteRoom();
+      } else {
+        setAssets(finalAssets); setTeamAccounts(finalTeams); setStudentStates(finalStates);
+        const local = finalStates.find((state) => Number(state.studentNumber) === Number(studentNumber));
+        if (joined && local && !mode) restoreStudentState(local);
+        setRoundResults((current) => [...current.filter((item) => item.round !== round), result].sort((a, b) => a.round - b.round));
+        setLatestRoundSummary(result); setTriggeredEventsByRound((current) => ({ ...current, [round]: resolvedEvents }));
+        setBaseRate(macroMove.nextBaseRate); setPropertyIndex(macroMove.nextPropertyIndex); setExchangeRate(macroMove.nextExchangeRate); setUnemploymentRate(macroMove.nextUnemploymentRate);
+        setPriceIndex(nextPriceIndex); setDemandPullCumulative(0); setPreviousAggregateReturn(aggregateReturn);
+        setPendingMacroAlerts(pending); setTriggerCooldowns(triggerResult.nextCooldowns); setOpenMacroContext(null);
+        setMacroTimeline((current) => [...current.filter((point) => point.round !== round), { round, baseRate: macroMove.nextBaseRate, propertyIndex: macroMove.nextPropertyIndex, exchangeRate: macroMove.nextExchangeRate, unemploymentRate: macroMove.nextUnemploymentRate, priceIndex: nextPriceIndex, aggregateReturn, demandPullDelta: 0, hasMacroAlert: alerts.length > 0 }]);
+        setPhase('closed'); localCloseRunRef.current = null;
       }
-    }
-    } finally {
-      closeRoundLockRef.current = false;
-      setRoundClosing(false);
-    }
+      pushNews(`${round}라운드 장 마감`, '실제 결과와 기대의 차이를 가격에 반영하고, 모든 계좌의 이자·배당을 정산했습니다.');
+      showToast({ title: `${round}라운드 정산 완료`, message: round === totalRounds ? '최종 자기평가를 작성해주세요.' : '투자 결과와 판단 근거를 되짚어보세요.', tone: 'success' });
+      if (round === totalRounds) setFinalResultsOpen(true);
+    } catch (error) {
+      setSyncStatus(`정산을 완료하지 못했습니다: ${error.message}`);
+      showToast({ title: '정산이 완료되지 않았습니다.', message: '거래는 잠긴 상태입니다. 연결을 확인하고 장 마감을 다시 눌러주세요. ' + error.message, tone: 'error', duration: 8000 });
+    } finally { closeRoundLockRef.current = false; setRoundClosing(false); }
   }
 
   async function handleEndGame() {
@@ -10903,7 +10259,7 @@ export function App() {
     const reportDeposit = team ? team.deposit : (savedState?.deposit ?? player.deposit ?? 0);
     const reportDepositInterest = team ? team.depositInterestEarned : (savedState?.depositInterestEarned ?? 0);
     const reportPortfolio = team ? team.portfolio : (savedState?.portfolio ?? {});
-    const reportInvestedPrincipal = getInvestedPrincipal({
+    const reportInvestedPrincipal = (team?.contributedPrincipal ?? savedState?.contributedPrincipal) || getInvestedPrincipal({
       gameStarted: true,
       round,
       phase: 'closed',
@@ -11109,8 +10465,36 @@ export function App() {
     }, 600);
   }
 
-  function handleBuy() {
-    if (roomExpired || gameFinished || phase !== 'open' || selectedAsset.delisted || selectedAsset.price <= 0) return;
+  async function processRemoteOrder(action) {
+    if (!remoteRoomId) {
+      if (!supabaseConfigured) return false;
+      showToast({ title: '수업 연결 확인이 필요합니다.', message: '서버 계좌에 연결된 뒤 거래할 수 있습니다.', tone: 'error' });
+      return true;
+    }
+    if (!beginTradeProcessing()) return true;
+    const amount = ['claim', 'release'].includes(action) ? 0 : parseAmount(['deposit', 'withdraw'].includes(action) ? depositAmount : tradeAmount);
+    const orderAsset = ['buy', 'sell'].includes(action) ? selectedAsset.id : '';
+    const signature = JSON.stringify([remoteRoomId, Number(studentNumber), round, action, orderAsset, amount]);
+    try {
+      pendingOrderRef.current ??= { signature, args: { round, action, studentNumber, assetId: orderAsset, amount, requestId: crypto.randomUUID() } };
+      const resolvingPrevious = pendingOrderRef.current.signature !== signature;
+      const response = await executeRemoteClassOrder(remoteRoomId, pendingOrderRef.current.args);
+      pendingOrderRef.current = null;
+      if (response.state && response.state.accountVersion >= studentAccountVersionRef.current) restoreStudentFinances(response.state);
+      if (response.team) setTeamAccounts((current) => current.map((team) => team.key === response.team.key && response.team.accountVersion >= (team.accountVersion ?? 0) ? response.team : team));
+      showToast({ title: resolvingPrevious ? '이전 주문 결과를 확인했습니다.' : `${response.receipt.type} 완료`, message: response.receipt.detail + (resolvingPrevious ? ' 새 거래를 원하면 주문 버튼을 다시 눌러주세요.' : ''), tone: 'success' });
+    } catch (error) {
+      // A lost reply may be an already committed order. Keep its ID for retry.
+      if (error.code && !String(error.code).startsWith('PGRST')) pendingOrderRef.current = null;
+      showToast({ title: '주문 결과를 확인해주세요.', message: error.message + ' 같은 주문을 다시 누르면 중복 없이 결과를 확인합니다.', tone: 'error', duration: 8000 });
+      await refreshRemoteRoom().catch(() => {});
+    } finally { finishTradeProcessing(); }
+    return true;
+  }
+
+  async function handleBuy() {
+    if (await processRemoteOrder('buy')) return;
+    if (roomExpired || isPaused || !gameStarted || !joined || gameFinished || phase !== 'open' || selectedAsset.delisted || selectedAsset.price <= 0) return;
     if (!canUseTeamAccount()) return;
     const sourceCash = teamMode ? activeTeam.cash : cash;
     const amount = Math.min(parseAmount(tradeAmount), sourceCash);
@@ -11151,8 +10535,9 @@ export function App() {
     }
   }
 
-  function handleSell() {
-    if (roomExpired || gameFinished || phase !== 'open' || selectedAsset.delisted || selectedAsset.price <= 0) return;
+  async function handleSell() {
+    if (await processRemoteOrder('sell')) return;
+    if (roomExpired || isPaused || !gameStarted || !joined || gameFinished || phase !== 'open' || selectedAsset.delisted || selectedAsset.price <= 0) return;
     if (!canUseTeamAccount()) return;
     const amount = parseAmount(tradeAmount);
     const sourcePortfolio = teamMode ? activeTeam.portfolio : portfolio;
@@ -11194,8 +10579,9 @@ export function App() {
     }
   }
 
-  function handleDeposit() {
-    if (roomExpired || gameFinished) return;
+  async function handleDeposit() {
+    if (await processRemoteOrder('deposit')) return;
+    if (roomExpired || isPaused || phase === 'closing' || !gameStarted || !joined || gameFinished) return;
     if (!canUseTeamAccount()) return;
     const sourceCash = teamMode ? activeTeam.cash : cash;
     const amount = Math.min(parseAmount(depositAmount), sourceCash);
@@ -11203,6 +10589,7 @@ export function App() {
       showToast({ title: '예금할 수 없습니다.', message: '입력 금액과 보유 현금을 확인해주세요.', tone: 'error' });
       return;
     }
+    if (!beginTradeProcessing()) return;
     if (teamMode) {
       updateActiveTeamAccount((team) =>
         releaseTeamTradeLock({
@@ -11217,11 +10604,13 @@ export function App() {
       setDepositPrincipal((current) => current + amount);
     }
     addTradeLog('예금', `${formatWon(amount)} 예치`);
+    finishTradeProcessing();
     showToast({ title: '예금 완료', message: `${formatWon(amount)}을 예금으로 옮겼습니다.`, tone: 'success' });
   }
 
-  function handleWithdrawDeposit() {
-    if (roomExpired || gameFinished) return;
+  async function handleWithdrawDeposit() {
+    if (await processRemoteOrder('withdraw')) return;
+    if (roomExpired || isPaused || phase === 'closing' || !gameStarted || !joined || gameFinished) return;
     if (!canUseTeamAccount()) return;
     const sourceDeposit = teamMode ? activeTeam.deposit : deposit;
     const amount = Math.min(parseAmount(depositAmount), sourceDeposit);
@@ -11229,6 +10618,7 @@ export function App() {
       showToast({ title: '예금 해지할 수 없습니다.', message: '입력 금액과 예금 잔액을 확인해주세요.', tone: 'error' });
       return;
     }
+    if (!beginTradeProcessing()) return;
     if (teamMode) {
       updateActiveTeamAccount((team) =>
         releaseTeamTradeLock({
@@ -11247,11 +10637,12 @@ export function App() {
       setCash((current) => current + amount);
     }
     addTradeLog('예금 해지', `${formatWon(amount)} 인출`);
+    finishTradeProcessing();
     showToast({ title: '예금 해지 완료', message: `${formatWon(amount)}을 현금으로 옮겼습니다.`, tone: 'success' });
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell market-city-shell">
       <AppHeader
         setView={setView}
         joined={joined}
@@ -11259,10 +10650,12 @@ export function App() {
         hostId={hostId}
         onTeacherSignOut={handleTeacherSignOut}
       />
+      {view === 'guest' && <GuestTeacherGate onReady={openGuestDashboard} />}
       {view === 'entry' && !joined ? (
         <EntryView
           roomPin={roomPin}
           onRoomPinChange={(value) => {
+            setPreviewPlayerCount(0);
             setRoomPin(value);
             setRemoteRoomId(null);
             setStudentJoinError('');
@@ -11316,8 +10709,21 @@ export function App() {
           onLocalPractice={handleLocalTeacherPractice}
         />
       ) : null}
-      {view === 'host' && hostAuthenticated && !joined ? (
+      {view === 'host' && hostAuthenticated && (!joined || !supabaseConfigured) ? (
         <HostView
+          marketControls={<>
+            <section className="city-projector-control" aria-label="교실 앞 화면">
+              <div><h2>교실 앞 화면</h2><p>공용 시장을 띄우고 학생과 함께 시황을 보세요.</p></div>
+              <div className="city-display-options">
+                <label><input type="checkbox" checked={marketVisibility.ranks} onChange={(event) => setMarketVisibility({ ...marketVisibility, ranks: event.target.checked })} />순위 공개</label>
+                <label><input type="checkbox" checked={marketVisibility.trades} onChange={(event) => setMarketVisibility({ ...marketVisibility, trades: event.target.checked })} />거래 동향 공개</label>
+                <button className="command primary" type="button" disabled={roomExpired} onClick={() => {
+                  if (!openMarket()) showToast({ title: '공용 시장 창을 열 수 없습니다.', message: '이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요.', tone: 'error' });
+                }}><Monitor size={19} aria-hidden="true" />공용 시장 창 열기</button>
+              </div>
+            </section>
+            {guestTeacherRoute && remoteRoomId && !roomExpired && <GuestRecoveryControl key={remoteRoomId} roomId={remoteRoomId} />}
+          </>}
           roomReady={roomReady}
           roomPin={roomPin}
           hostId={hostId}
@@ -11434,6 +10840,7 @@ export function App() {
         <StudentView
           roomPin={roomPin}
           onRoomPinChange={(value) => {
+            setPreviewPlayerCount(0);
             setRoomPin(value);
             setRemoteRoomId(null);
             setStudentJoinError('');
@@ -11455,8 +10862,8 @@ export function App() {
           unemploymentRate={unemploymentRate}
           priceIndex={priceIndex}
           demandPullCumulative={demandPullCumulative}
-          tradeLogs={tradeLogs}
-          roundLogs={roundLogs}
+          tradeLogs={teamMode ? activeTeam.tradeLogs ?? [] : tradeLogs}
+          roundLogs={teamMode ? activeTeam.roundLogs ?? [] : roundLogs}
           reflection={reflection}
           playerCount={playerCount}
           roomFull={roomFull}
@@ -11470,6 +10877,8 @@ export function App() {
           latestRoundSummary={latestRoundSummary}
           gameFinished={gameFinished}
           gameStarted={gameStarted}
+          isPaused={isPaused}
+          roundDepositRate={openMacroContext?.depositAnnualRate}
           submittedReport={submittedReport}
           nickname={nickname}
           setNickname={setNickname}

@@ -55,12 +55,16 @@ VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
 2. supabase/migrations/20260616120000_savings_forex_triggers.sql
 3. supabase/migrations/20260717002707_teacher_auth_and_room_ownership.sql
 4. supabase/migrations/20260717033030_harden_functions_and_indexes.sql
+5. supabase/migrations/20261119030513_classroom_rules_v2.sql
+6. supabase/migrations/20261203011748_guest_teacher_rooms.sql
 ```
 
 4. Authentication에서 Email과 Anonymous Sign-Ins를 활성화합니다.
 5. Authentication의 Site URL과 Redirect URLs에 로컬·Vercel 주소를 등록합니다.
 6. Project URL과 Publishable key를 Vercel 환경변수에 등록합니다.
 7. Vercel에서 다시 Deploy 합니다.
+
+게스트 교사와 처음 입장하는 학생은 익명 인증을 사용합니다. 학교 와이파이를 공유하면 한 공인 IP에 요청이 모입니다. 40명 수업 전에는 Supabase Authentication의 Rate Limits에서 시간당 허용량을 교사와 동시간대 학급 수에 맞게 확인하세요. [Supabase 인증 한도](https://supabase.com/docs/guides/auth/rate-limits)
 
 기존 앱을 회원가입 버전으로 전환할 때는 `회원가입_배포_전환_가이드.md`를 먼저 읽으세요.
 
@@ -78,6 +82,6 @@ VITE_SUPABASE_ANON_KEY=your-supabase-anon-key
 
 ## 6. 보안 메모
 
-교사는 Supabase Auth 이메일 계정으로 로그인합니다. 방 소유권과 학생 익명 사용자 ID를 기준으로 RLS가 적용되며, 학생 비밀번호 해시와 세션 토큰은 일반 조회에서 제외됩니다.
+교사는 게스트 세션으로 방을 만들거나 기존 이메일 계정으로 로그인합니다. 방 소유권과 학생 익명 사용자 ID를 기준으로 RLS가 적용되며, 학생 비밀번호 해시와 세션 토큰은 일반 조회에서 제외됩니다.
 
 학생 실명이나 민감정보는 저장하지 말고, 여러 학교 규모로 확장할 때는 커스텀 SMTP·관리자 권한·감사 로그·계정 삭제 절차를 추가하세요.

@@ -9,7 +9,11 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "check:market": "node scripts/check-market-engine.cjs",
-    "check:reconnect": "node scripts/check-reconnect-persistence.cjs"
+    "check:reconnect": "node scripts/check-reconnect-persistence.cjs",
+    "check:rules": "node scripts/check-classroom-rules.mjs",
+    "check:database": "node scripts/check-database-rules.mjs",
+    "test": "npm run check:market && npm run check:reconnect && npm run check:rules && npm run check:database && npm run check:guest",
+    "check:guest": "node scripts/check-guest-teachers.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.108.1",
@@ -21,6 +25,9 @@
     "vite": "^8.0.16"
   },
   "devDependencies": {
+    "@babel/generator": "8.1.2",
+    "@babel/parser": "8.1.2",
+    "@electric-sql/pglite": "0.5.16",
     "@eslint/js": "^10.0.1",
     "eslint": "^10.5.0",
     "eslint-plugin-react-hooks": "^7.1.1",

@@ -1,4 +1,5 @@
-import { supabase, supabaseConfigured } from './supabaseClient.js';
+import { normalizeAssetPolicy } from './marketRules.js';
+import { guestTeacherRoute, supabase, supabaseConfigured } from './supabaseClient.js';
 
 const SAFE_PLAYER_COLUMNS = [
   'id', 'room_id', 'user_id', 'nickname', 'student_number', 'team_key', 'cash', 'deposit',
@@ -12,7 +13,7 @@ const SAFE_STUDENT_STATE_COLUMNS = [
   'round_notes', 'round_reflections', 'reflection', 'salary_paid_rounds',
   'initial_capital_granted', 'updated_at', 'time_deposit_balance', 'time_deposit_principal',
   'time_deposit_deposited_at_round', 'time_deposit_locked_until_round', 'time_deposit_rate',
-  'last_dividend_round',
+  'last_dividend_round', 'last_settled_round', 'account_version', 'contributed_principal',
 ].join(',');
 
 function toIso(value) {
@@ -43,13 +44,16 @@ function toAssetRow(roomId, asset) {
       _dividendTier: asset.dividendTier ?? null,
       _dividendRate: asset.dividendRate ?? null,
       _couponRate: asset.couponRate ?? null,
+      _annualDividendPerShare: asset.annualDividendPerShare ?? null,
+      _dividendReferencePrice: asset.dividendReferencePrice ?? null,
+      _openingReferencePrice: asset.openingReferencePrice ?? null,
     },
     negative_streak: asset.negativeStreak ?? 0,
   };
 }
 
 function fromAssetRow(row) {
-  return {
+  return normalizeAssetPolicy({
     id: row.asset_key,
     type: row.type,
     country: row.country,
@@ -63,13 +67,16 @@ function fromAssetRow(row) {
     dividendTier: row.financials?._dividendTier ?? null,
     dividendRate: row.financials?._dividendRate != null ? Number(row.financials._dividendRate) : 0,
     couponRate: row.financials?._couponRate != null ? Number(row.financials._couponRate) : undefined,
+    annualDividendPerShare: row.financials?._annualDividendPerShare ?? undefined,
+    dividendReferencePrice: row.financials?._dividendReferencePrice ?? undefined,
+    openingReferencePrice: row.financials?._openingReferencePrice ?? null,
     history: row.history?.length ? row.history.map(Number) : [Number(row.price)],
     delisted: row.delisted,
     delistedRound: row.delisted_round ?? undefined,
     financialProfile: row.financial_profile ?? row.financials?.profile ?? null,
     financials: row.financials && Object.keys(row.financials).length ? row.financials : null,
     negativeStreak: Number(row.negative_streak ?? 0),
-  };
+  });
 }
 
 function toEventRow(roomId, event, round) {
@@ -158,6 +165,9 @@ function toStudentStateRow(roomId, state) {
     deposit_interest_earned: Math.round(state.depositInterestEarned ?? 0),
     portfolio: state.portfolio ?? {},
     last_dividend_round: Number(state.lastDividendRound ?? 0),
+    last_settled_round: Number(state.lastSettledRound ?? 0),
+    account_version: Number(state.accountVersion ?? 0),
+    contributed_principal: Number(state.contributedPrincipal ?? 0),
     trade_logs: state.tradeLogs ?? [],
     round_logs: state.roundLogs ?? [],
     round_notes: state.roundNotes ?? {},
@@ -183,6 +193,9 @@ function fromStudentStateRow(row) {
     depositInterestEarned: Number(row.deposit_interest_earned ?? 0),
     portfolio: row.portfolio ?? {},
     lastDividendRound: Number(row.last_dividend_round ?? 0),
+    lastSettledRound: Number(row.last_settled_round ?? 0),
+    accountVersion: Number(row.account_version ?? 0),
+    contributedPrincipal: Number(row.contributed_principal ?? 0),
     tradeLogs: row.trade_logs ?? [],
     roundLogs: row.round_logs ?? [],
     roundNotes: row.round_notes ?? {},
@@ -204,6 +217,13 @@ function toTeamRow(roomId, team) {
     deposit_interest_earned: Math.round(team.depositInterestEarned ?? 0),
     portfolio: team.portfolio ?? {},
     last_dividend_round: Number(team.lastDividendRound ?? 0),
+    last_settled_round: Number(team.lastSettledRound ?? 0),
+    account_version: Number(team.accountVersion ?? 0),
+    contributed_principal: Number(team.contributedPrincipal ?? 0),
+    initial_capital_granted: Boolean(team.initialCapitalGranted),
+    salary_paid_rounds: team.salaryPaidRounds ?? [],
+    trade_logs: team.tradeLogs ?? [],
+    round_logs: team.roundLogs ?? [],
     trade_holder: team.tradeHolder ?? null,
     trade_holder_expires_at: team.tradeHolderExpiresAt ? toIso(team.tradeHolderExpiresAt) : null,
     negative_rounds: team.negativeRounds ?? 0,
@@ -220,6 +240,13 @@ function fromTeamRow(row) {
     depositInterestEarned: Number(row.deposit_interest_earned ?? 0),
     portfolio: row.portfolio ?? {},
     lastDividendRound: Number(row.last_dividend_round ?? 0),
+    lastSettledRound: Number(row.last_settled_round ?? 0),
+    accountVersion: Number(row.account_version ?? 0),
+    contributedPrincipal: Number(row.contributed_principal ?? 0),
+    initialCapitalGranted: Boolean(row.initial_capital_granted),
+    salaryPaidRounds: row.salary_paid_rounds ?? [],
+    tradeLogs: row.trade_logs ?? [],
+    roundLogs: row.round_logs ?? [],
     tradeHolder: row.trade_holder ?? null,
     tradeHolderExpiresAt: row.trade_holder_expires_at ? new Date(row.trade_holder_expires_at).getTime() : null,
     negativeRounds: Number(row.negative_rounds ?? 0),
@@ -269,6 +296,8 @@ function toRoundResultRow(roomId, result) {
     macro_move: {
       ...(result.macroMove ?? {}),
       impactBreakdown: result.impactBreakdown ?? result.macroMove?.impactBreakdown ?? null,
+      inflationBreakdown: result.inflationBreakdown ?? null,
+      pricing: result.pricing ?? null,
     },
     delisted_assets: result.delistedAssets ?? [],
     price_index: Number(result.priceIndex ?? 1),
@@ -286,6 +315,8 @@ function fromRoundResultRow(row) {
     macroAlerts: row.macro_alerts ?? [],
     macroMove: row.macro_move ?? {},
     impactBreakdown: row.macro_move?.impactBreakdown ?? null,
+    inflationBreakdown: row.macro_move?.inflationBreakdown ?? null,
+    pricing: row.macro_move?.pricing ?? null,
     delistedAssets: row.delisted_assets ?? [],
     priceIndex: Number(row.price_index ?? 1),
     aggregateReturn: Number(row.aggregate_return ?? 0),
@@ -330,43 +361,56 @@ async function fetchRoomBundle(query) {
   };
 }
 
-export async function createRemoteRoom({ pin, now, hostId = '교사', ownerUserId, totalRounds = 12, baseRate, propertyIndex = 250000, exchangeRate = 1350, unemploymentRate = 3.5, economicSeed = {}, assets, mode = 'individual', teams = [] }) {
+export async function createRemoteRoom({ pin, now, hostId = '교사', ownerUserId, previousRoomId = null, totalRounds = 12, baseRate, propertyIndex = 250000, exchangeRate = 1350, unemploymentRate = 3.5, economicSeed = {}, assets, mode = 'individual', teams = [] }) {
   if (!supabaseConfigured) return null;
 
   if (!ownerUserId) throw new Error('교사 로그인 세션을 확인할 수 없습니다. 다시 로그인해주세요.');
+  const roomRow = {
+    pin,
+    host_id: hostId,
+    owner_user_id: ownerUserId,
+    current_round: 1,
+    total_rounds: totalRounds,
+    phase: 'setup',
+    mode,
+    game_started: false,
+    final_reports_downloaded: false,
+    base_rate: baseRate,
+    property_index: propertyIndex,
+    exchange_rate: exchangeRate,
+    unemployment_rate: unemploymentRate,
+    price_index: 1,
+    demand_pull_cumulative: 0,
+    open_macro_context: {},
+    trigger_cooldowns: {},
+    pending_macro_alerts: [],
+    active_macro_alerts: [],
+    economic_seed: economicSeed,
+    is_paused: false,
+    created_at: toIso(now),
+    expires_at: toIso(now + 24 * 60 * 60 * 1000),
+  };
+  if (guestTeacherRoute) {
+    const id = crypto.randomUUID();
+    const { error } = await supabase.rpc('replace_guest_room', {
+      p_room: { ...roomRow, id },
+      p_assets: assets.map((asset) => toAssetRow(id, asset)),
+      p_teams: teams.map((team) => toTeamRow(id, team)),
+      p_previous_room_id: previousRoomId,
+    });
+    if (error) {
+      // A response can be lost after the transaction committed.
+      const saved = await fetchRemoteRoomById(id).catch(() => null);
+      if (saved) return saved;
+      if (error.code === '23505') throw new Error('방 PIN이 겹쳤습니다. 새 방 생성을 다시 눌러주세요.');
+      throw error;
+    }
+    return fetchRemoteRoomById(id);
+  }
+
   const { error: previousRoomsError } = await supabase.from('rooms').delete().eq('owner_user_id', ownerUserId);
   if (previousRoomsError) throw previousRoomsError;
-
-  const { data: room, error } = await supabase
-    .from('rooms')
-    .insert({
-      pin,
-      host_id: hostId,
-      owner_user_id: ownerUserId,
-      current_round: 1,
-      total_rounds: totalRounds,
-      phase: 'setup',
-      mode,
-      game_started: false,
-      final_reports_downloaded: false,
-      base_rate: baseRate,
-      property_index: propertyIndex,
-      exchange_rate: exchangeRate,
-      unemployment_rate: unemploymentRate,
-      price_index: 1,
-      demand_pull_cumulative: 0,
-      open_macro_context: {},
-      trigger_cooldowns: {},
-      pending_macro_alerts: [],
-      active_macro_alerts: [],
-      economic_seed: economicSeed,
-      is_paused: false,
-      created_at: toIso(now),
-      expires_at: toIso(now + 24 * 60 * 60 * 1000),
-    })
-    .select()
-    .single();
-
+  const { data: room, error } = await supabase.from('rooms').insert(roomRow).select().single();
   if (error?.code === '23505') throw new Error('방 PIN이 겹쳤습니다. 새 방 생성을 다시 눌러주세요.');
   if (error) throw error;
 
@@ -502,6 +546,7 @@ export async function registerRemotePlayer(roomPin, player) {
     p_return_rate: Number(player.returnRate ?? 0),
   });
   if (error) throw error;
+  await marketRpc('ensure_student_account', { p_room_id: data.room_id, p_student_number: Number(player.studentNumber) });
   return fromPlayerRow(data);
 }
 
@@ -512,10 +557,6 @@ export async function upsertRemotePlayer(roomId, player) {
     .update({
       ...(player.sessionToken ? { session_token: player.sessionToken } : {}),
       last_seen_at: toIso(player.lastSeenAt ?? Date.now()),
-      cash: Math.round(player.cash ?? 0),
-      deposit: Math.round(player.deposit ?? 0),
-      total_asset: Math.round(player.totalAsset ?? 0),
-      return_rate: Number(player.returnRate ?? 0),
     })
     .eq('room_id', roomId)
     .eq('student_number', Number(player.studentNumber))
@@ -575,34 +616,17 @@ export async function fetchRemoteStudentState(roomId, studentNumber) {
 }
 
 export async function upsertRemoteStudentState(roomId, state) {
-  if (!supabaseConfigured || !roomId || !state?.studentNumber || !state?.nickname) return null;
-  const stateRow = toStudentStateRow(roomId, state);
-  const updateExistingState = () => supabase
-    .from('student_states')
-    .update(stateRow)
-    .eq('room_id', roomId)
-    .eq('student_number', Number(state.studentNumber))
-    .select(SAFE_STUDENT_STATE_COLUMNS)
-    .maybeSingle();
-
-  const { data: updatedState, error: updateError } = await updateExistingState();
-  if (updateError) throw updateError;
-  if (updatedState) return fromStudentStateRow(updatedState);
-
-  const { data: insertedState, error: insertError } = await supabase
-    .from('student_states')
-    .insert(stateRow)
-    .select(SAFE_STUDENT_STATE_COLUMNS)
-    .single();
-
-  if (!insertError) return fromStudentStateRow(insertedState);
-  if (insertError.code !== '23505') throw insertError;
-
-  // 최초 저장 요청이 겹친 경우, 먼저 생성된 행을 한 번만 다시 갱신한다.
-  const { data: retriedState, error: retryError } = await updateExistingState();
-  if (retryError) throw retryError;
-  if (!retriedState) throw insertError;
-  return fromStudentStateRow(retriedState);
+  if (!supabaseConfigured || !roomId || !state?.studentNumber) return null;
+  // Financial fields are written only by order/settlement RPCs. An old browser
+  // snapshot must never overwrite a coupon, dividend, salary or completed trade.
+  const { data, error } = await supabase.from('student_states').update({
+    round_notes: state.roundNotes ?? {},
+    round_reflections: state.roundReflections ?? {},
+    reflection: state.reflection ?? {},
+  }).eq('room_id', roomId).eq('student_number', Number(state.studentNumber))
+    .select(SAFE_STUDENT_STATE_COLUMNS).single();
+  if (error) throw error;
+  return fromStudentStateRow(data);
 }
 
 export async function fetchRemoteSubmissions(roomId) {
@@ -683,5 +707,59 @@ export function subscribeRemoteRoom(roomId, onChange) {
 
   return () => {
     supabase.removeChannel(channel);
+  };
+}
+
+async function marketRpc(name, args) {
+  const { data, error } = await supabase.rpc(name, args);
+  if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') {
+      throw new Error('서버 정산 업데이트가 필요합니다. classroom_rules_v2 마이그레이션 적용 후 다시 시도하세요.');
+    }
+    throw error;
+  }
+  return data;
+}
+
+export async function startRemoteClassGame(roomId) {
+  await marketRpc('start_class_game', { p_room_id: roomId });
+}
+
+function marketEventRows(roomId, events, round) {
+  return events.map((event) => ({ ...toEventRow(roomId, event, round), id: event.remoteId ?? crypto.randomUUID() }));
+}
+
+export async function startRemoteClassRound(roomId, { round, context, assets, events, alerts }) {
+  await marketRpc('start_class_round', {
+    p_room_id: roomId, p_round: round, p_context: context,
+    p_assets: assets.map((asset) => toAssetRow(roomId, asset)),
+    p_events: marketEventRows(roomId, events, round), p_alerts: alerts,
+  });
+}
+
+export async function beginRemoteClassClose(roomId, round) {
+  return marketRpc('begin_class_close', { p_room_id: roomId, p_round: round });
+}
+
+export async function commitRemoteClassClose(roomId, { round, assets, events, states, teams, result, roomPatch }) {
+  await marketRpc('commit_class_close', {
+    p_room_id: roomId, p_round: round,
+    p_assets: assets.map((asset) => toAssetRow(roomId, asset)),
+    p_events: marketEventRows(roomId, events, round),
+    p_states: states.map((state) => toStudentStateRow(roomId, state)),
+    p_teams: teams.map((team) => toTeamRow(roomId, team)),
+    p_result: toRoundResultRow(roomId, result), p_room_patch: roomPatch,
+  });
+}
+
+export async function executeRemoteClassOrder(roomId, { round, action, assetId = '', amount = 0, requestId, studentNumber }) {
+  const response = await marketRpc('execute_class_order', {
+    p_room_id: roomId, p_round: round, p_request_id: requestId,
+    p_action: action, p_asset_key: assetId, p_amount: Math.floor(amount), p_student_number: Number(studentNumber),
+  });
+  return {
+    state: response.state ? fromStudentStateRow(response.state) : null,
+    team: response.team ? fromTeamRow(response.team) : null,
+    receipt: response.receipt,
   };
 }

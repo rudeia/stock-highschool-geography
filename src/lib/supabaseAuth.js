@@ -77,6 +77,14 @@ export async function signOutCurrentSession() {
   if (error) throw error;
 }
 
+export function anonymousSessionErrorMessage(error) {
+  if (error.status === 429 || error.code === 'over_request_rate_limit') {
+    return '같은 네트워크에서 익명 접속 한도에 도달했습니다. 잠시 뒤 다시 시도하거나 앱 운영자에게 수업 인원 한도 조정을 요청하세요.';
+  }
+  if (error.code === 'anonymous_provider_disabled') return '서버의 익명 로그인이 꺼져 있습니다. 앱 운영자에게 알려주세요.';
+  return error.message;
+}
+
 export async function ensureAnonymousStudentSession() {
   if (!supabaseConfigured) return null;
   const currentSession = await getSession();
