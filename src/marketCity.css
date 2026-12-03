@@ -159,8 +159,8 @@ body:has(.market-city-shell, .city-display) { min-width: 0; }
 .city-down { color: #2056b0; }
 .city-ranks { margin: 8px 0 0; padding: 0; list-style: none; counter-reset: market-rank; }
 .city-ranks li { counter-increment: market-rank; display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--city-edge); font-size: 1.03rem; }
-.city-ranks li::before { content: counter(market-rank); color: #34519a; font-weight: 800; border-radius: 7px; text-align: center; background: #e7eeff; }
-.city-ranks li:first-child::before { background: #ffedbf; color: #7a460a; }
+.city-ranks li::before { content: attr(data-rank); color: #34519a; font-weight: 800; border-radius: 7px; text-align: center; background: #e7eeff; }
+.city-ranks li[data-rank="1"]::before { background: #ffedbf; color: #7a460a; }
 .city-participants { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .city-participants h2 { margin: 0; }
 .city-participants strong { font-size: 1.5rem; }
@@ -242,3 +242,28 @@ body:has(.market-city-shell, .city-display) { min-width: 0; }
 .guest-recovery input { width: 100%; min-width: 0; margin-bottom: .5rem; }
 .guest-recovery small { display: block; margin-top: .5rem; }
 .entry-card a.command { text-decoration: none; }
+
+.amount-error { display: block; color: var(--negative, #9f3434); font-weight: 600; }
+.recent-orders ul { list-style: none; padding: 0; margin: 0; }
+.recent-orders li { display: grid; gap: .25rem; padding: .65rem 0; overflow-wrap: anywhere; }
+.recent-orders li + li { border-top: 1px solid var(--city-line, #ccd5da); }
+
+.teacher-room-history { margin: .75rem 0; padding: .65rem 1rem; border: 1px solid #cbd5d1; border-radius: .7rem; }
+.teacher-room-history summary { cursor: pointer; font-weight: 700; }
+.teacher-room-history p { margin: .65rem 0; }
+.teacher-room-history-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .5rem 0; }
+.teacher-room-history-row span { flex: 1 1 16rem; }
+.teacher-room-history-actions { display: flex; gap: .45rem; }
+.teacher-room-history-actions a, .teacher-room-history-actions button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  padding: .35rem .8rem; border: 1px solid #9eb8ae; border-radius: .55rem; background: #fff;
+  color: #155241; font: inherit; font-weight: 650; text-decoration: none; cursor: pointer;
+}
+.teacher-room-history-actions :disabled { opacity: .65; cursor: wait; }
+
+@media (max-width: 560px) {
+  .city-student .round-note-history-head { flex-wrap: wrap; gap: .15rem .5rem; }
+  .city-student .round-note-history-head strong { white-space: nowrap; }
+  .city-student .final-round-editor { padding: .55rem; }
+  .city-student .final-round-editor .round-note-history { padding: .65rem; }
+}

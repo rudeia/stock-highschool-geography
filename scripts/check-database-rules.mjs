@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { normalizeAssetPolicy, settleAccount, exDividendAssets } from '../src/lib/marketRules.js';
+import { checkFinalRecords } from './check-class-records.mjs';
 import { PGlite } from '@electric-sql/pglite';
 
 const db = new PGlite();
@@ -154,7 +155,35 @@ for(const rounds of [4,12])for(const mode of ['individual','team']){
  assert.equal(row.trade_logs.filter(log=>log.type==='예금 이자').length,rounds);
  assert.equal(row.trade_logs.filter(log=>log.type==='채권 이자').length,rounds);
  assert.equal(row.trade_logs.filter(log=>log.type==='배당 지급').length,rounds);
+ if (rounds === 4 && mode === 'team') await checkFinalRecords({ db, room, teacher, students, asUser, studentRpc });
  console.log(`PostgreSQL: ${mode} ${rounds} rounds passed`);
+}
+for (const mode of ['individual', 'team']) {
+ const room = await fixture(mode, 4);
+ await start(room, 1);
+ async function order(action, amount) {
+  if (mode === 'team') await studentRpc(1, 'execute_class_order', room, 1, randomUUID(), 'claim', '', 0);
+  const receipt = await studentRpc(1, 'execute_class_order', room, 1, randomUUID(), action, '', amount);
+  return mode === 'team' ? receipt.team : receipt.state;
+ }
+ const first = await order('deposit', 10000000);
+ const income = first.trade_logs.find(log => log.type === '월급');
+ assert.equal(income.contribution, mode === 'team' ? 6000000 : 3000000);
+ assert.equal(income.priceIndex, 1);
+ assert.equal(first.trade_logs[0].actorStudentNumber, 1);
+ await close(room, 1);
+ const half = await order('withdraw', 5062500);
+ assert.equal(Number(half.deposit), 5062500);
+ assert.equal(Number(half.deposit_interest_earned), 125000);
+ const all = await order('withdraw', 5062500);
+ assert.equal(Number(all.deposit), 0);
+ assert.equal(Number(all.deposit_interest_earned), 125000);
+ if (mode === 'individual') assert.equal(Number(all.deposit_principal), 0);
+ await asUser(teacher, false, tx => tx.query("update public.rooms set current_round=2,phase='setup',price_index=1.12 where id=$1", [room]));
+ await start(room, 2);
+ const salaryRows = (await db.query('select trade_logs from public.' + (mode === 'team' ? 'team_accounts' : 'student_states') + ' where room_id=$1', [room])).rows;
+ assert(salaryRows.every(row => row.trade_logs.find(log => log.round === 2 && log.type === '월급').priceIndex === 1.12));
+ console.log('PostgreSQL: ' + mode + ' dated income, actor identity and lifetime interest after partial/full withdrawal passed');
 }
 // A shared browser can authenticate two class numbers with one anonymous UID.
 // Bind the order to the exact displayed class number, rather than SELECTing an arbitrary seat.

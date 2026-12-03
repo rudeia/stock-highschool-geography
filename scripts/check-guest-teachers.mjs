@@ -101,6 +101,40 @@ try {
   const [{id: nextRoom}] = await replace(other,'472903',{previous:second.id,teams});
   assert.deepEqual(await run(other,"select team_key,cash from public.team_accounts where room_id=$1",[nextRoom]),[{team_key:'one',cash:0}]);
   await assert.rejects(replace(other,'472906',{previous:second.id,teams}), /변경되었습니다/);
+  function teacherRoom(id, pin, { next = randomUUID(), reset = null, assets = [asset] } = {}) {
+    const payload = { id: next, pin, mode: 'individual', total_rounds: 4,
+      base_rate: 3, property_index: 250000, exchange_rate: 1300, unemployment_rate: 4 };
+    return run(id, 'select public.create_teacher_room($1,$2,$3,$4) as id',
+      [JSON.stringify(payload),JSON.stringify(assets),'[]',reset]);
+  }
+  const [{id: lesson}] = await teacherRoom(permanent, '472920');
+  await run(permanent, "update public.rooms set mode='team' where id=$1", [lesson]);
+  assert.equal((await run(permanent,'select count(*)::int as n from public.team_accounts where room_id=$1',[lesson]))[0].n,8);
+  await run(permanent, "update public.rooms set mode='individual' where id=$1", [lesson]);
+  await seat(student, '472920', 1);
+  await assert.rejects(run(permanent,"update public.rooms set mode='team' where id=$1",[lesson]), /학생 입장/);
+  const setting = (id, value) => run(id, "select public.set_classroom_market_option($1,'volatilityMode',$2)", [lesson,JSON.stringify(value)]);
+  await assert.rejects(setting(student, 'volatility'), /교사만/);
+  await setting(permanent, 'volatility');
+  assert.equal((await run(permanent,"select economic_seed->>'volatilityMode' as v from public.rooms where id=$1",[lesson]))[0].v,'volatility');
+  await run(permanent,'select public.start_class_game($1)',[lesson]);
+  await assert.rejects(setting(permanent,'standard'), /게임 시작 전/);
+  await assert.rejects(teacherRoom(permanent, '472920'), /unique constraint/);
+  await assert.rejects(teacherRoom(permanent,'472922',{assets:[asset,asset]}), /unique constraint/);
+  assert.deepEqual(await run(permanent,"select id from public.rooms where pin='472922'"),[]);
+  const [{id: nextLesson}] = await teacherRoom(permanent, '472921');
+  assert.deepEqual(await teacherRoom(permanent,'472921',{next:nextLesson}),[{id:nextLesson}]);
+  assert.equal((await run(permanent,'select count(*)::int as n from public.players where room_id=$1',[lesson]))[0].n,1);
+  await run(permanent,'select public.start_class_game($1)',[nextLesson]);
+  await assert.rejects(run(permanent,"update public.rooms set mode='team' where id=$1",[nextLesson]),/게임 시작/);
+  await assert.rejects(teacherRoom(student,'472923'), /교사 계정/);
+  await assert.rejects(teacherRoom(permanent,'472921',{reset:lesson}), /초기화할 방/);
+  await assert.rejects(teacherRoom(permanent,'472921',{reset:nextLesson,assets:[asset,asset]}), /unique constraint/);
+  assert.deepEqual(await run(permanent,'select id from public.rooms where id=$1',[nextLesson]),[{id:nextLesson}]);
+  await teacherRoom(permanent,'472921',{reset:nextLesson});
+  assert.deepEqual(await run(permanent,'select id from public.rooms where id=$1',[lesson]),[{id:lesson}]);
+  assert.deepEqual(await run(permanent,'select id from public.rooms where id=$1',[nextLesson]),[]);
+  console.log('Teacher lifecycle: mode locked on join/start, persisted settings, atomic creation/reset, second room retention and collisions passed.');
   await assert.rejects(enable(permanent), /익명 세션/);
   assert.equal((await db.query("select has_function_privilege('anon','public.enable_guest_teacher()','execute') as yes")).rows[0].yes,false);
   console.log('Guest teachers: isolated rooms, account types, 24h expiry, one room, QR seat, initial capital, recovery rotation/transfer/replay and permanent teacher passed.');

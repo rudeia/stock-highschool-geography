@@ -69,19 +69,19 @@ function accountLog(round, type, detail, suffix) {
   return { id: `rules-v2:${round}:${suffix}`, round, type, detail };
 }
 
-export function fundAccount(account) {
+export function fundAccount(account, round = 1, priceIndex = 1) {
   if (account.initialCapitalGranted) return account;
   return {
     ...account,
     cash: Number(account.cash ?? 0) + INITIAL_CAPITAL,
     initialCapitalGranted: true,
     contributedPrincipal: INITIAL_CAPITAL,
-    tradeLogs: [accountLog(0, '초기 자본', '초기 자본 +100,000,000원', 'capital'), ...(account.tradeLogs ?? [])],
+    tradeLogs: [{ ...accountLog(round, '초기 자본', '초기 자본 +100,000,000원', 'capital'), contribution: INITIAL_CAPITAL, priceIndex }, ...(account.tradeLogs ?? [])],
   };
 }
 
-export function payRoundIncome(account, round, memberCount = 1) {
-  const funded = fundAccount(account);
+export function payRoundIncome(account, round, memberCount = 1, priceIndex = 1) {
+  const funded = fundAccount(account, round, priceIndex);
   if (funded.bankrupt || (funded.salaryPaidRounds ?? []).includes(round)) return funded;
   const amount = QUARTER_INCOME * memberCount;
   return {
@@ -89,8 +89,18 @@ export function payRoundIncome(account, round, memberCount = 1) {
     cash: funded.cash + amount,
     contributedPrincipal: (funded.contributedPrincipal ?? INITIAL_CAPITAL) + amount,
     salaryPaidRounds: [...(funded.salaryPaidRounds ?? []), round],
-    tradeLogs: [accountLog(round, '월급', `분기 투자 가능 소득 +${amount.toLocaleString('ko-KR')}원`, 'income'), ...(funded.tradeLogs ?? [])],
+    tradeLogs: [{ ...accountLog(round, '월급', `분기 투자 가능 소득 +${amount.toLocaleString('ko-KR')}원`, 'income'), contribution: amount, priceIndex }, ...(funded.tradeLogs ?? [])],
   };
+}
+
+export function lifetimeDepositInterest(reported, tradeLogs = []) {
+  const byRound = new Map();
+  for (const log of tradeLogs) {
+    if (log.type !== '예금 이자' || !/^rules-v2:\d+:deposit-interest$/.test(log.id)) continue;
+    const match = String(log.detail).match(/\+([\d,]+)원/);
+    if (match) byRound.set(log.id, Number(match[1].replaceAll(',', '')));
+  }
+  return Math.max(Number(reported ?? 0), [...byRound.values()].reduce((total, amount) => total + amount, 0));
 }
 
 export function settleAccount(account, { round, assets, annualRatePercent }) {
@@ -112,13 +122,54 @@ export function settleAccount(account, { round, assets, annualRatePercent }) {
     ...account,
     cash: Number(account.cash ?? 0) + payout.totalDividend + bondRows.reduce((sum, row) => sum + row.amount, 0),
     deposit: Number(account.deposit ?? 0) + depositInterest,
-    depositInterestEarned: Number(account.depositInterestEarned ?? 0) + depositInterest,
+    depositInterestEarned: lifetimeDepositInterest(account.depositInterestEarned, account.tradeLogs) + depositInterest,
     lastDividendRound: round,
     lastSettledRound: round,
     tradeHolder: null,
     tradeHolderExpiresAt: null,
     tradeLogs: [...logs, ...(account.tradeLogs ?? [])],
   };
+}
+
+// Each new capital/income entry stores the purchasing power at the time it was paid.
+// Older rooms can reconstruct quarterly contributions from their closing balance sheets.
+export function accountPurchasingPower({ totalAsset, investedPrincipal, priceIndex = 1, tradeLogs = [], roundLogs = [], roundResults = [], round }) {
+  const principal = Number(investedPrincipal) || 0;
+  const contributions = tradeLogs.filter((log) => log.contribution > 0 && log.priceIndex > 0);
+  let realPrincipal = contributions.reduce((sum, log) => sum + log.contribution / log.priceIndex, 0);
+  const recorded = contributions.reduce((sum, log) => sum + Number(log.contribution), 0);
+  if (recorded !== principal) {
+    const indices = new Map([...roundResults, ...roundLogs].filter((log) => log.priceIndex > 0)
+      .map((log) => [Number(log.round), Number(log.priceIndex)]));
+    const snapshots = new Map(roundLogs.filter((log) => Number.isFinite(log.investedPrincipal))
+      .map((log) => [Number(log.round), log.investedPrincipal]));
+    const lastRound = round ?? Math.max(1, ...indices.keys(), ...snapshots.keys());
+    snapshots.set(lastRound, principal);
+    let previous = 0;
+    realPrincipal = 0;
+    for (const [quarter, cumulative] of [...snapshots].sort(([a], [b]) => a - b)) {
+      if (quarter > lastRound) continue;
+      // An unrecorded closing CPI in older rooms falls back to the last available one.
+      const priorRound = Math.max(0, ...[...indices.keys()].filter((key) => key < quarter));
+      realPrincipal += (cumulative - previous) / (indices.get(priorRound) || 1);
+      previous = cumulative;
+    }
+  }
+  const realNetWorth = totalAsset / (priceIndex > 0 ? priceIndex : 1);
+  const realGain = realNetWorth - realPrincipal;
+  return { realPrincipal, realNetWorth, realGain, realReturnRate: realPrincipal > 0 ? realGain / realPrincipal : 0 };
+}
+
+// Rank by the percentage displayed to the class, with competition ranking for ties.
+const rankRateFormat = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 1 });
+export function rankByReturn(rows, getRate = (row) => row.nominalReturnRate ?? row.returnRate ?? 0) {
+  const sorted = rows.map((row) => ({ row, rate: Number(rankRateFormat.format(getRate(row))) }))
+    .sort((a, b) => b.rate - a.rate);
+  let rank = 0;
+  return sorted.map(({ row, rate }, index) => {
+    if (index === 0 || rate !== sorted[index - 1].rate) rank = index + 1;
+    return { ...row, rank };
+  });
 }
 
 export function expectationCorrection(actual = {}, expected = {}) {

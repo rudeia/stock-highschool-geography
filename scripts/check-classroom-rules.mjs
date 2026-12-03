@@ -10,7 +10,7 @@ for (const node of ast.program.body) {
   if (node.type === 'FunctionDeclaration') declarations.set(node.id.name, node);
   if (node.type === 'VariableDeclaration') for (const declaration of node.declarations) if (declaration.id.type === 'Identifier') declarations.set(declaration.id.name, node);
 }
-const roots = ['resolveRoundScenario', 'priceRoundScenario', 'expectedRoundPricing', 'moveAssetsLocally'];
+const roots = ['resolveRoundScenario', 'priceRoundScenario', 'expectedRoundPricing', 'moveAssetsLocally', 'getPassiveMarketMove', 'buildFinalResultRows', 'buildFinalSubmissionReport'];
 const selected = new Set();
 function walk(value) {
   if (!value || typeof value !== 'object') return;
@@ -87,6 +87,46 @@ for(const totalRounds of [4,12])for(const mode of ['individual','team']){
  assert.equal(account.tradeLogs.filter(log=>log.type==='배당 지급').length,totalRounds);
 }
 console.log('Classroom rules passed: shared settlement · dividend conservation · expectations/conflicts · deterministic retries · independent CPI · 4/12 individual/team');
+
+// Exercise the same account rows used by the teacher's checkpoint, close table and CSV.
+const members = Array.from({ length: 4 }, (_, index) => ({ studentNumber: index + 1, name: '학생' + index, teamKey: 'a' }));
+let noTrades = rules.fundAccount({ key: 'a', name: '모둠 A', cash: 0, deposit: 0, portfolio: {} });
+for (let r = 1; r <= 4; r++) noTrades = rules.payRoundIncome(noTrades, r, 4, 1 + (r - 1) / 100);
+const closeRows = engine.buildFinalResultRows({ roomMode: 'team', players: members, teamAccounts: [noTrades, { key: 'empty' }], assets: [], round: 4, gameStarted: true, phase: 'closed', priceIndex: 1.04 });
+assert.equal(closeRows.length, 1);
+assert.equal(closeRows[0].totalAsset, 148000000);
+assert.equal(closeRows[0].investedPrincipal, 148000000);
+assert.equal(closeRows[0].nominalReturnRate, 0);
+const realPrincipal = 100000000 + [1, 1.01, 1.02, 1.03].reduce((sum, cpi) => sum + 12000000 / cpi, 0);
+near(closeRows[0].realPrincipal / realPrincipal, 1, 'salary installments converted at payment CPI');
+const report = engine.buildFinalSubmissionReport({ ...noTrades, nickname: '학생', investedPrincipal: noTrades.contributedPrincipal, assets: [], roundLogs: [], priceIndex: 1.04 });
+near(report.realReturnRate * 100, closeRows[0].realReturnRate, 'teacher and final report agree');
+const legacy = rules.accountPurchasingPower({ totalAsset: 148000000, investedPrincipal: 148000000, priceIndex: 1.04,
+  roundLogs: [1,2,3,4].map((r) => ({ round: r, investedPrincipal: 100000000 + 12000000 * r, priceIndex: 1 + r / 100 })) });
+near(legacy.realPrincipal / realPrincipal, 1, 'legacy snapshots reconstruct contributions');
+const late = rules.payRoundIncome({ cash: 0 }, 3, 1, 1.08);
+const lateReturn = rules.accountPurchasingPower({ ...late, totalAsset: late.cash, investedPrincipal: late.contributedPrincipal, priceIndex: 1.08 });
+near(lateReturn.realReturnRate, 0, 'late entrant never bears inflation prior to entry');
+assert.deepEqual(rules.rankByReturn([{ returnRate: 0, totalAsset: 148e6 }, { returnRate: 1.15, totalAsset: 112e6 }, { returnRate: 1.21 }]).map(row => row.rank), [1,1,3]);
+
+const fx = { id: 'usdKrw', type: 'forex', price: 13507, history: [13507] };
+for (const drift of [-0.04, 0, 0.04]) {
+  const fxNews = { ...news, impact: { usdKrw: -0.21 } };
+  const fxArgs = { ...args, assets: [fx], events: [fxNews], baseline: { ...baseline, randomMacroImpact: { ...baseline.randomMacroImpact, exchangeMove: drift } } };
+  const preview = engine.expectedRoundPricing(fxArgs);
+  const quote = rules.repriceForExpectation([fx], preview.expectedImpact)[0];
+  assert.equal(quote.price, Math.round(fx.price * preview.previewMacroMove.nextExchangeRate / baseline.startExchangeRate));
+  for (const success of [false, true]) {
+    const realized = engine.priceRoundScenario({ ...fxArgs, events: engine.resolveRoundScenario([fxNews], [success], [fx]) });
+    near(realized.totalImpact.usdKrw, realized.macroMove.nextExchangeRate / baseline.startExchangeRate - 1, 'FX ignores independent news price shock');
+    const closed = engine.moveAssetsLocally([{ ...quote, openingReferencePrice: fx.price }], realized.totalImpact, [], 1, { ...realized.macroMove, startExchangeRate: baseline.startExchangeRate })[0];
+    assert.equal(closed.price, Math.round(fx.price * realized.macroMove.nextExchangeRate / baseline.startExchangeRate));
+    assert.equal(closed.history.at(-1), closed.price);
+    assert.equal(engine.getPassiveMarketMove(fx, 'volatility', () => 1), 0);
+  }
+}
+assert.equal(rules.lifetimeDepositInterest(0, [...account.tradeLogs, ...account.tradeLogs]), 125000);
+console.log('Finance regressions passed: cash-only team 0% · dated principal and late entry · rank ties · FX open/close · cumulative interest');
 
 const displayAssets = [{ id: 'neo', name: '네오모빌리티' }];
 const marketLogs = [

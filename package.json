@@ -12,8 +12,9 @@
     "check:reconnect": "node scripts/check-reconnect-persistence.cjs",
     "check:rules": "node scripts/check-classroom-rules.mjs",
     "check:database": "node scripts/check-database-rules.mjs",
-    "test": "npm run check:market && npm run check:reconnect && npm run check:rules && npm run check:database && npm run check:guest",
-    "check:guest": "node scripts/check-guest-teachers.mjs"
+    "test": "npm run check:market && npm run check:reconnect && npm run check:rules && npm run check:database && npm run check:guest && npm run check:student",
+    "check:guest": "node scripts/check-guest-teachers.mjs",
+    "check:student": "node scripts/check-student-market.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.108.1",
