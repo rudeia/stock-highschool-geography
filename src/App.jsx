@@ -32,6 +32,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { CityAssetArt, CityLessonPath } from './MarketCity.jsx';
 import { TeacherDisplayControl } from './ClassroomDisplay.jsx';
 import { ClassroomGuide } from './ClassroomGuide.jsx';
+import { PrivacyTools } from './PrivacyTools.jsx';
 import { getJoinUrl } from './lib/classroomDisplay.js';
 import { useMarketProjection } from './lib/useMarketProjection.js';
 import { isStudentOrder, parseWonAmount, studentMarketNotice } from './lib/studentMarket.js';
@@ -5328,6 +5329,7 @@ function HostLoginView({
               />
             </label>
           ) : null}
+          {isSignup && <PrivacyTools />}
           {error ? <p className="auth-error">{error}</p> : null}
           {message ? <p className="auth-message" role="status">{message}</p> : null}
           {!configured ? <p className="auth-config-note">현재 기기에는 Supabase 환경변수가 없어 실제 회원가입 대신 로컬 연습만 가능합니다.</p> : null}
@@ -5393,6 +5395,7 @@ function EntryView({ roomPin, onRoomPinChange, onStudentEntry, onTeacherEntry })
         </button>
         {supabaseConfigured && <a className="command secondary wide" href="/?view=display"><Monitor size={19} aria-hidden="true" />교실 앞 화면 연결</a>}
         <ClassroomGuide />
+        <PrivacyTools studentDevice />
       </section>
     </main>
   );
@@ -8043,6 +8046,8 @@ function StudentView({
             <LogIn size={19} aria-hidden="true" />
             {roomFull ? '기존 자리로 재입장' : '입장하기'}
           </button>
+          <p className="help-text">별칭과 후기에는 실명, 연락처 등 학생을 알아볼 수 있는 내용을 쓰지 마세요.</p>
+          <PrivacyTools studentDevice />
           <p className="help-text">다시 들어올 때는 같은 학급 번호와 개인 비밀번호를 입력하세요. 처음 등록한 별칭과 투자 기록이 이어집니다. 다른 기기에서 접속 중이면 기존 화면을 닫고 잠시 뒤 시도하세요.</p>
         </section>
       </main>
@@ -8551,6 +8556,7 @@ function StudentView({
 
           </>
         ) : null}
+        <PrivacyTools studentDevice />
       </section>
     </main>
   );
@@ -9769,7 +9775,7 @@ export function App() {
         joinPhase = latestBundle.room.phase ?? phase;
       }
 
-      const passcodeHash = hashStudentPasscode(roomPin, parsedNumber, normalizedPasscode);
+      const passcodeHash = supabaseConfigured ? '' : hashStudentPasscode(roomPin, parsedNumber, normalizedPasscode);
       const storedSessionToken = getStoredStudentSessionToken(roomPin, parsedNumber);
       const nextSessionToken = storedSessionToken || createStudentSessionToken();
       const existingPlayer = joinPlayers.find((player) => Number(player.studentNumber) === parsedNumber);
@@ -9805,7 +9811,7 @@ export function App() {
       };
 
       const savedPlayer = joinRoomId
-        ? await registerRemotePlayer(roomPin, nextPlayer)
+        ? await registerRemotePlayer(roomPin, nextPlayer, normalizedPasscode)
         : null;
       const playerToStore = savedPlayer ?? nextPlayer;
       const resolvedSessionToken = playerToStore.sessionToken || nextSessionToken;

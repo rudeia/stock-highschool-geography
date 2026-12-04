@@ -2,25 +2,27 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
-const db = new PGlite();
+const db = new PGlite({ extensions: { pgcrypto } });
 try {
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
-    create schema auth;
+    create schema auth; create schema extensions;
     create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb default '{}',
-      is_anonymous boolean default false, created_at timestamptz default now());
+      is_anonymous boolean default false, created_at timestamptz default now(), last_sign_in_at timestamptz);
+    create table auth.sessions(user_id uuid references auth.users(id) on delete cascade, created_at timestamptz, updated_at timestamptz, refreshed_at timestamptz);
     create function auth.uid() returns uuid language sql stable as
       $$select nullif(current_setting('test.user',true),'')::uuid$$;
     create function auth.jwt() returns jsonb language sql stable as
-      $$select jsonb_build_object('is_anonymous',current_setting('test.anonymous',true)::boolean)$$;
+      $$select jsonb_build_object('is_anonymous',nullif(current_setting('test.anonymous',true),'')::boolean)$$;
     grant usage on schema public, auth to authenticated, anon;
     create publication supabase_realtime;
   `);
   const folder = new URL('../supabase/migrations/', import.meta.url);
   for (const name of (await readdir(folder)).filter(name => name.endsWith('.sql')).sort()) {
     const sql = (await readFile(new URL(name, folder), 'utf8'))
-      .replace('create extension if not exists pgcrypto;', '')
+      .replace('create extension if not exists pgcrypto;', 'create extension if not exists pgcrypto with schema extensions;')
       .replace('create extension if not exists pg_cron with schema pg_catalog;', '');
     await db.exec(sql);
   }
@@ -53,7 +55,7 @@ try {
   const enable = id => run(id, 'select public.enable_guest_teacher() as ok');
   const restore = (id, key) => run(id, 'select public.recover_guest_room($1) as id', [key]);
   const registerKey = (id, room, key) => run(id, 'select public.set_guest_room_recovery_key($1,$2)', [room, key]);
-  const seat = (id, pin, num) => run(id, "select public.claim_student_seat($1,$2,'시험학생','hash','session','',0,0,0,0)", [pin,num]);
+  const seat = (id, pin, num) => run(id, "select public.claim_student_seat_verified($1,$2,'시험학생','192846','session','')", [pin,num]);
   const newSecret = () => randomBytes(32).toString('hex');
   assert.equal((await run(host,'select public.is_guest_teacher() as yes'))[0].yes,false);
   await assert.rejects(directRoom(host,'472901'), /row-level security/);
@@ -85,6 +87,31 @@ try {
   assert.deepEqual(await run(other,'select id from public.rooms where id=$1',[room.id]),[]);
   assert.deepEqual(await run(other,'update public.rooms set is_paused=true where id=$1 returning id',[room.id]),[]);
   assert.deepEqual(await run(host,'delete from public.rooms where id=$1 returning id',[second.id]),[]);
+  const verifySeat = (id, pin, num, pass, session = 'session') => run(id,
+    'select public.claim_student_seat_verified($1,$2,$3,$4,$5,$6) as seat',
+    [pin, num, '시험학생', pass, session, '']);
+  const readVerifier = async (roomId, num) => (await db.query(
+    'select passcode_hash from public.players where room_id=$1 and student_number=$2', [roomId, num])).rows[0].passcode_hash;
+  const modern = await readVerifier(room.id, 1);
+  assert.match(modern, /^\$2/);
+  assert((await verifySeat(student,'472901',1,'192846'))[0].seat.id);
+  for (let i = 0; i < 5; i += 1) {
+    assert.match((await verifySeat(recoveryDevice,'472901',1,'999999','other'))[0].seat.join_error, /개인 비밀번호/);
+  }
+  assert.match((await verifySeat(recoveryDevice,'472901',1,'192846','other'))[0].seat.join_error, /너무 많습니다/);
+  assert.equal((await db.query('select failures from private.student_reentry_attempts where room_id=$1',[room.id])).rows[0].failures,5);
+  await db.query("update private.student_reentry_attempts set reset_at=now()-interval '1 second' where room_id=$1",[room.id]);
+  assert((await verifySeat(student,'472901',1,'192846'))[0].seat.id);
+  const oldVerifier = 'mc-' + Math.abs([...'472901:1:192846'].reduce((hash,c) => ((hash << 5) - hash + c.charCodeAt(0)) | 0, 0)).toString(36);
+  const legacyClaim = () => run(student,"select public.claim_student_seat('472901',1,'시험학생',$1,'session','',0,0,0,0) as seat",[oldVerifier]);
+  assert.match((await legacyClaim())[0].seat.join_error,/새로고침/);
+  await db.query('insert into private.legacy_student_join_rooms values ($1)',[room.id]);
+  await db.query('update public.players set passcode_hash=$2 where room_id=$1 and student_number=1',[room.id,oldVerifier]);
+  assert((await legacyClaim())[0].seat.id);
+  assert((await verifySeat(student,'472901',1,'192846'))[0].seat.id);
+  assert.match(await readVerifier(room.id,1),/^\$2/);
+  assert.match((await legacyClaim())[0].seat.join_error,/새로고침/);
+  console.log('Student re-entry: salted verifier, persisted failure limit, expiry and live legacy migration passed.');
   const old = newSecret();
   const current = newSecret();
   await assert.rejects(registerKey(other,room.id,current), /내 게스트 방/);
@@ -163,6 +190,17 @@ try {
   console.log('Teacher lifecycle: mode locked on join/start, persisted settings, atomic creation/reset, second room retention and collisions passed.');
   await assert.rejects(enable(permanent), /익명 세션/);
   assert.equal((await db.query("select has_function_privilege('anon','public.enable_guest_teacher()','execute') as yes")).rows[0].yes,false);
+  const [idle, refreshed, unrelated] = Array.from({length: 3}, () => randomUUID());
+  for (const id of [idle, refreshed, unrelated, other]) {
+    await db.query("insert into auth.users(id,is_anonymous,created_at) values ($1,true,now()-interval '10 days') on conflict(id) do update set created_at=excluded.created_at", [id]);
+  }
+  await db.query("insert into private.classroom_guest_activity(user_id,recorded_at) values ($1,now()-interval '9 days'),($2,now()-interval '9 days')", [idle, refreshed]);
+  await db.query("update private.classroom_guest_activity set recorded_at=now()-interval '9 days' where user_id=$1", [other]);
+  await db.query("insert into auth.sessions(user_id,refreshed_at) values ($1,now()-interval '1 day')", [refreshed]);
+  assert.equal((await db.query('select private.prune_inactive_classroom_guests() as removed')).rows[0].removed,1);
+  assert.equal((await db.query('select id from auth.users where id=$1',[idle])).rows.length,0);
+  assert.equal((await db.query('select count(*)::int as n from auth.users where id=any($1::uuid[])', [[refreshed, unrelated, other]])).rows[0].n,3);
+  console.log('Guest retention: stale orphan removed, refreshed sessions, untracked users and room owners kept.');
   console.log('Guest teachers: isolated rooms, account types, 24h expiry, one room, QR seat, initial capital, recovery rotation/transfer/replay and permanent teacher passed.');
 } finally {
   await db.close();

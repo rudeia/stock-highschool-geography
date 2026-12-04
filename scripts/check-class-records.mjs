@@ -21,7 +21,7 @@ export async function checkFinalRecords({ db, room, teacher, students, asUser, s
   students[0] = randomUUID();
   await db.query('insert into auth.users(id,is_anonymous) values($1,true)', [students[0]]);
   const pin = (await db.query('select pin from public.rooms where id=$1', [room])).rows[0].pin;
-  await studentRpc(1, 'claim_student_seat', pin, 1, '검증학생1', 'test-hash', 'session-1', 'team-1', 0, 0, 0, 0);
+  await studentRpc(1, 'claim_student_seat_verified', pin, 1, '검증학생1', '192846', 'session-1', 'team-1');
   assert.deepEqual((await read(students[0])).rows.map((row) => row.reflection.good), ['첫 번째 학생 후기']);
   assert.equal((await read(oldSession)).rows.length, 0);
   const rows = buildArchiveRows({

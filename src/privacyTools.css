@@ -1,0 +1,30 @@
+.privacy-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem 1rem;
+  margin: .65rem 0 0;
+  color: var(--text, #1c3148);
+  font-size: .88rem;
+}
+
+.privacy-tools > :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: .15rem 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.privacy-tools > p { flex-basis: 100%; margin: 0; }
+
+.privacy-tools :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}

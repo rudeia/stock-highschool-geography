@@ -1,3 +1,4 @@
+import { PrivacyTools } from './PrivacyTools.jsx';
 import { useEffect, useRef, useState } from 'react';
 import {
   connectGuestTeacher, formatGuestResumeCode, getGuestResumeCode, guestResumeLink,
@@ -74,6 +75,7 @@ export function GuestTeacherGate({ onReady }) {
           setResumeMode(true);
         }}>교사 코드로 이어하기</button>}
         <a href="/">첫 화면으로</a>
+        <PrivacyTools />
       </section>
     </main>
   );

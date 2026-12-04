@@ -17,13 +17,15 @@ export async function checkClassroomDisplay({ db, fixture, start, close, teacher
     const room = await fixture(mode, 4);
     const pairing = await manage(room);
     assert.match(pairing.code, /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}$/);
-    assert.deepEqual(pairing, { code: pairing.code, showRanks: true, showTrades: true });
+    assert.deepEqual(pairing, { code: pairing.code, showRanks: false, showTrades: true });
     assert.deepEqual(await manage(room), pairing);
     await assert.rejects(studentRpc(1, 'manage_classroom_display', room, true, false, false), /관리/);
     assert.deepEqual(await manage(room), pairing);
 
     const { code } = pairing;
     const formatted = code.toLowerCase().slice(0, 5) + '-' + code.toLowerCase().slice(5);
+    assert.deepEqual((await read(formatted)).ranks, []);
+    assert.equal((await manage(room, false, true)).showRanks, true);
     const before = await read(formatted);
     assert.equal(before.teamMode, mode === 'team');
     assert.equal(before.participants, 2);

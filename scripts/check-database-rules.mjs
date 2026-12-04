@@ -6,11 +6,12 @@ import { normalizeAssetPolicy, settleAccount, exDividendAssets } from '../src/li
 import { checkClassroomDisplay } from './check-classroom-display.mjs';
 import { checkFinalRecords } from './check-class-records.mjs';
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
-const db = new PGlite();
+const db = new PGlite({ extensions: { pgcrypto } });
 await db.exec(`
 create role anon; create role authenticated; create role service_role;
-create schema auth;
+create schema auth; create schema extensions;
 create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb default '{}',is_anonymous boolean default false,created_at timestamptz default now());
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
 create function auth.jwt() returns jsonb language sql stable as $$select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb$$;
@@ -21,7 +22,7 @@ create publication supabase_realtime;
 for (const name of (await readdir(new URL('../supabase/migrations/', import.meta.url))).filter((name) => name.endsWith('.sql')).sort()) {
   const sql = (await readFile(new URL(`../supabase/migrations/${name}`, import.meta.url), 'utf8'))
     .replace('create extension if not exists pg_cron with schema pg_catalog;', '-- Cron is unrelated to financial rule tests.')
-    .replace('create extension if not exists pgcrypto;', '-- PGlite supplies native gen_random_uuid; pgcrypto is unused by these migrations.');
+    .replace('create extension if not exists pgcrypto;', 'create extension if not exists pgcrypto with schema extensions;');
   try { await db.exec(sql); } catch (error) { console.error('Migration failed:', name, error.message); throw error; }
 }
 assert.equal((await db.query("select count(*)::int as count from pg_proc where proname='execute_class_order'")).rows[0].count, 1);
@@ -47,7 +48,7 @@ async function fixture(mode,rounds){
  await asUser(teacher,false,tx=>tx.query("insert into public.team_accounts(room_id,team_key,team_name,cash) values($1,'team-1','1모둠',0)",[room]));
  await db.query("insert into public.assets(room_id,asset_key,type,country,name,sector,color,price,history,financials,face_value) values($1,'stock','stock','한국','검증주','기술','#2563eb',10000,array[10000],$2,null),($1,'bond','bond','미국','검증채','채권','#333333',100000,array[100000],$3,100000)",[room,J({_dividendTier:'stable',_dividendRate:0.04,_annualDividendPerShare:400,_couponRate:null}),J({_couponRate:0.012})]);
  for(let number=1;number<=2;number++){
-  await studentRpc(number,'claim_student_seat',String(pin),number,`검증학생${number}`,'test-hash',`session-${number}`,'team-1',0,0,0,0);
+  await studentRpc(number,'claim_student_seat_verified',String(pin),number,`검증학생${number}`,'192846',`session-${number}`,'team-1');
   await studentRpc(number,'ensure_student_account',room,number);
  }
  await teacherRpc('start_class_game',room);
@@ -140,7 +141,7 @@ for(const rounds of [4,12])for(const mode of ['individual','team']){
    const replacement=randomUUID(); await db.query('insert into auth.users(id,is_anonymous) values($1,true)',[replacement]);
    students[0]=replacement;
    const roomPin=(await db.query('select pin from public.rooms where id=$1',[room])).rows[0].pin;
-   await studentRpc(1,'claim_student_seat',roomPin,1,'검증학생1','test-hash','session-1','team-1',0,0,0,0);
+   await studentRpc(1,'claim_student_seat_verified',roomPin,1,'검증학생1','192846','session-1','team-1');
    await studentRpc(1,'ensure_student_account',room,1);
    const restored=await asUser(students[0],true,tx=>tx.query('select cash,deposit,account_version from public.student_states where room_id=$1 and student_number=1',[room]));
    assert.deepEqual(restored.rows[0],previous,'reconnect preserves canonical finances');
@@ -191,7 +192,7 @@ for (const mode of ['individual', 'team']) {
 {
  const room=await fixture('individual',4);
  const roomPin=(await db.query('select pin from public.rooms where id=$1',[room])).rows[0].pin;
- await asUser(students[0],true,tx=>rpc(tx,'claim_student_seat',[roomPin,3,'같은브라우저학생','other-hash','session-3','team-1',0,0,0,0]));
+ await asUser(students[0],true,tx=>rpc(tx,'claim_student_seat_verified',[roomPin,3,'같은브라우저학생','829561','session-3','team-1']));
  await asUser(students[0],true,tx=>rpc(tx,'ensure_student_account',[room,3]));
  await start(room,1);
  await asUser(students[0],true,tx=>rpc(tx,'execute_class_order',[room,1,randomUUID(),'buy','stock',1000000,3]));

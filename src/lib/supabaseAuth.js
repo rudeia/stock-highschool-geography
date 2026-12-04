@@ -13,7 +13,7 @@ async function getSession() {
   return data.session ?? null;
 }
 
-async function clearAnonymousSession() {
+export async function clearAnonymousSession() {
   const session = await getSession();
   if (!session?.user?.is_anonymous) return;
   const { error } = await supabase.auth.signOut({ scope: 'local' });

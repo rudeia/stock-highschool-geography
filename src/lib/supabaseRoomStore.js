@@ -533,21 +533,18 @@ export async function deleteRemoteRoundDraftIssues(roomId, round) {
   return true;
 }
 
-export async function registerRemotePlayer(roomPin, player) {
-  if (!supabaseConfigured || !roomPin || !player?.studentNumber || !player?.name || !player?.passcodeHash) return null;
-  const { data, error } = await supabase.rpc('claim_student_seat', {
+export async function registerRemotePlayer(roomPin, player, passcode) {
+  if (!supabaseConfigured || !roomPin || !player?.studentNumber || !player?.name) return null;
+  const { data, error } = await supabase.rpc('claim_student_seat_verified', {
     p_room_pin: roomPin,
     p_student_number: Number(player.studentNumber),
     p_nickname: player.name,
-    p_passcode_hash: player.passcodeHash,
+    p_passcode: passcode,
     p_session_token: player.sessionToken ?? '',
     p_team_key: player.teamKey ?? '',
-    p_cash: Math.round(player.cash ?? 0),
-    p_deposit: Math.round(player.deposit ?? 0),
-    p_total_asset: Math.round(player.totalAsset ?? 0),
-    p_return_rate: Number(player.returnRate ?? 0),
   });
   if (error) throw error;
+  if (data?.join_error) throw new Error(data.join_error);
   await marketRpc('ensure_student_account', { p_room_id: data.room_id, p_student_number: Number(player.studentNumber) });
   return fromPlayerRow(data);
 }
