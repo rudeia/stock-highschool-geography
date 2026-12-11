@@ -1,3 +1,4 @@
+import { waitForStudentSession } from './lib/studentAdmission.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -29,8 +30,11 @@ import {
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import { LessonPicker, LessonControl, StudentDecision, StudentRecap } from './Lesson.jsx';
+import { lessons, lessonQuestion, lessonResult, showStage, forecastSummary, outcomeStory } from './lib/lessonPlan.js';
 import { CityAssetArt, CityLessonPath } from './MarketCity.jsx';
 import { TeacherDisplayControl } from './ClassroomDisplay.jsx';
+import { assetLearningProfiles } from './lib/assetLearningProfiles.js';
 import { ClassroomGuide } from './ClassroomGuide.jsx';
 import { PrivacyTools } from './PrivacyTools.jsx';
 import { getJoinUrl } from './lib/classroomDisplay.js';
@@ -53,6 +57,7 @@ import { isEasterEggTeacherId } from './lib/teacherLoginIdentity.js';
 import {
   anonymousSessionErrorMessage,
   ensureAnonymousStudentSession,
+
   getCurrentAuthSession,
   getTeacherDisplayName,
   isTeacherSession,
@@ -68,7 +73,7 @@ import {
   startRemoteClassGame, startRemoteClassRound, beginRemoteClassClose, commitRemoteClassClose, executeRemoteClassOrder,
   deleteRemoteIssue,
   fetchRemoteActiveRoomByOwnerId,
-  fetchRemoteStudentState,
+
   insertMissingSubmissions,
   fetchRemoteSubmissions,
   fetchRemoteRoomById,
@@ -88,7 +93,7 @@ import {
 
 const INITIAL_CASH = 100_000_000;
 const ROUND_SALARY = 3_000_000;
-const DEFAULT_TOTAL_ROUNDS = 12;
+const DEFAULT_TOTAL_ROUNDS = 4;
 const ROUND_OPTIONS = [4, 12];
 const MAX_PLAYERS_PER_ROOM = 40;
 const INITIAL_BASE_RATE = 3.5;
@@ -624,209 +629,6 @@ function buildFinancialMetrics(asset) {
     ['원자재 의존도', exposureLabel(commodityExposure)],
   ];
 }
-
-const assetLearningProfiles = {
-  neo: {
-    story: '도심 전기차와 자율주행 셔틀을 만드는 한국 모빌리티 기업입니다. 2016년 배터리 교체형 소형 전기차로 시작해 물류 로봇과 자율주행 소프트웨어까지 사업을 넓혔습니다.',
-    metrics: [['매출', '3.2조 원'], ['영업이익률', '6.8%'], ['부채비율', '118%'], ['현금보유', '5,800억 원'], ['R&D 비중', '14%'], ['수출비중', '42%'], ['원자재 의존도', '높음']],
-    signals: { stability: '보통', growth: '높음', volatility: '높음' },
-    riskTags: ['성장주', '원자재민감', '환율민감', '기술규제민감'],
-    sensitivity: ['희토류·배터리 소재 이슈', '환율 변화', '금리 변화', '기술 규제'],
-    prompt: '성장성이 높지만 원자재 의존도가 높은 기업은 어떤 이슈에서 변동 가능성이 커질까요?',
-  },
-  core: {
-    story: 'AI 서버용 반도체와 차량용 칩을 설계하는 미국 기술 기업입니다. 2008년 데이터센터 칩 설계사로 출발했고, 최근에는 AI 가속기 매출 비중이 커졌습니다.',
-    metrics: [['매출', '18.6조 원'], ['영업이익률', '24.5%'], ['부채비율', '54%'], ['현금보유', '4.8조 원'], ['R&D 비중', '21%'], ['수출비중', '68%'], ['원자재 의존도', '보통']],
-    signals: { stability: '높음', growth: '높음', volatility: '높음' },
-    riskTags: ['기술성장주', '수출민감', '정책민감', 'AI투자민감'],
-    sensitivity: ['미국 기술 규제', '반도체 수출 규정', 'AI 투자 확대', '환율 변화'],
-    prompt: 'R&D 비중이 높은 기술 기업은 규제와 투자 뉴스에 왜 민감할까요?',
-  },
-  eco: {
-    story: '태양광 부품과 에너지 저장장치를 생산하는 한국 재생에너지 기업입니다. 2012년 소형 태양광 모듈 업체로 시작해 산업용 ESS 시장으로 확장했습니다.',
-    metrics: [['매출', '1.8조 원'], ['영업이익률', '5.4%'], ['부채비율', '132%'], ['현금보유', '3,100억 원'], ['R&D 비중', '9%'], ['수출비중', '37%'], ['원자재 의존도', '높음']],
-    signals: { stability: '보통', growth: '높음', volatility: '높음' },
-    riskTags: ['정책민감', '원자재민감', '금리민감', '친환경테마'],
-    sensitivity: ['정부 보조금', '희토류·금속 가격', '금리 변화', '에너지 가격'],
-    prompt: '친환경 기업이 정부 정책과 금리에 동시에 민감한 이유는 무엇일까요?',
-  },
-  oil: {
-    story: '정유, 윤활유, 석유화학 원료를 다루는 한국 에너지 기업입니다. 항만 저장시설을 기반으로 성장했고 원유 가격과 정제마진 변화에 민감합니다.',
-    metrics: [['매출', '9.7조 원'], ['영업이익률', '7.1%'], ['부채비율', '86%'], ['현금보유', '1.2조 원'], ['R&D 비중', '3%'], ['수출비중', '31%'], ['원자재 의존도', '매우 높음']],
-    signals: { stability: '보통', growth: '보통', volatility: '높음' },
-    riskTags: ['원유민감', '물가민감', '환율민감', '경기민감'],
-    sensitivity: ['산유국 감산', '중동 긴장', '원유 재고', '달러 강세'],
-    prompt: '원유를 사서 정제하는 기업은 원유 가격 변화가 항상 같은 방향으로 유리할까요?',
-  },
-  enter: {
-    story: '글로벌 팬덤 플랫폼과 영상 콘텐츠를 운영하는 미국 엔터테인먼트 기업입니다. 스트리밍과 공연 IP를 결합해 성장했지만 소비심리와 광고 경기에 영향을 받습니다.',
-    metrics: [['매출', '5.4조 원'], ['영업이익률', '11.2%'], ['부채비율', '72%'], ['현금보유', '9,400억 원'], ['R&D 비중', '6%'], ['수출비중', '55%'], ['원자재 의존도', '낮음']],
-    signals: { stability: '보통', growth: '높음', volatility: '보통' },
-    riskTags: ['소비심리민감', '광고민감', '미국기술규제', '환율민감'],
-    sensitivity: ['소비 둔화', '미국 기술 규제', '광고 경기', '환율 변화'],
-    prompt: '콘텐츠 기업은 공장보다 팬덤과 광고 경기에 더 민감할 수 있는 이유가 무엇일까요?',
-  },
-  food: {
-    story: '대체 단백질과 가공식품을 만드는 한국 식품 기업입니다. 1998년 냉동식품 회사로 시작해 곡물 기반 간편식과 바이오 소재로 사업을 넓혔습니다.',
-    metrics: [['매출', '2.6조 원'], ['영업이익률', '4.9%'], ['부채비율', '95%'], ['현금보유', '4,200억 원'], ['R&D 비중', '5%'], ['수출비중', '24%'], ['원자재 의존도', '높음']],
-    signals: { stability: '보통', growth: '보통', volatility: '보통' },
-    riskTags: ['곡물민감', '물가민감', '소비심리민감', '환율민감'],
-    sensitivity: ['곡물 가격', '비료 가격', '원유 가격', '소비 심리'],
-    prompt: '식품 기업은 매출이 안정적이어도 원재료 가격에 왜 흔들릴 수 있을까요?',
-  },
-  air: {
-    story: '국내선과 동아시아 노선을 운영하는 한국 항공사입니다. 저비용 항공으로 출발해 화물 노선까지 확장했지만 유류비와 여행 수요에 민감합니다.',
-    metrics: [['매출', '1.4조 원'], ['영업이익률', '3.2%'], ['부채비율', '214%'], ['현금보유', '2,600억 원'], ['R&D 비중', '1%'], ['수출비중', '18%'], ['원자재 의존도', '매우 높음']],
-    signals: { stability: '낮음', growth: '보통', volatility: '높음' },
-    riskTags: ['고부채', '유가민감', '환율민감', '여행수요민감'],
-    sensitivity: ['원유 가격', '환율 급등', '경기 둔화', '여행 수요'],
-    prompt: '항공사는 왜 유가와 환율, 부채비율을 함께 봐야 할까요?',
-  },
-  bank: {
-    story: '가계대출과 기업금융을 주력으로 하는 한국 상업은행입니다. 1970년 지역은행으로 출발해 디지털 대출과 자산관리로 확장했습니다.',
-    metrics: [['매출', '7.8조 원'], ['영업이익률', '18.1%'], ['부채비율', '은행업 특성상 높음'], ['현금보유', '유동성 높음'], ['R&D 비중', '2%'], ['수출비중', '낮음'], ['원자재 의존도', '낮음']],
-    signals: { stability: '높음', growth: '보통', volatility: '보통' },
-    riskTags: ['금리민감', '부동산민감', '신용위험민감', '경기민감'],
-    sensitivity: ['기준금리', '부동산 경기', '가계대출', '신용위험'],
-    prompt: '은행은 금리가 오를 때 항상 유리할까요, 아니면 대출 부실 위험도 같이 커질까요?',
-  },
-  medi: {
-    story: '만성질환 치료제와 원격진료 솔루션을 가진 미국 헬스케어 기업입니다. 2003년 의료기기 회사로 시작해 바이오 의약품과 데이터 기반 진료로 확장했습니다.',
-    metrics: [['매출', '8.1조 원'], ['영업이익률', '16.7%'], ['부채비율', '61%'], ['현금보유', '1.7조 원'], ['R&D 비중', '18%'], ['수출비중', '49%'], ['원자재 의존도', '낮음']],
-    signals: { stability: '높음', growth: '보통', volatility: '보통' },
-    riskTags: ['규제민감', 'R&D민감', '방어주', '미국정책민감'],
-    sensitivity: ['의료 규제', '임상 결과', '미국 정책', '기술 규제'],
-    prompt: '헬스케어 기업은 경기보다 규제와 연구개발 뉴스에 더 민감할 수 있는 이유가 무엇일까요?',
-  },
-  infra: {
-    story: '도로, 철도, 데이터센터 기반 시설을 짓는 한국 인프라 기업입니다. 공공공사에서 시작해 민간 데이터센터 시공으로 사업을 확장했습니다.',
-    metrics: [['매출', '3.9조 원'], ['영업이익률', '5.9%'], ['부채비율', '156%'], ['현금보유', '6,300억 원'], ['R&D 비중', '2%'], ['수출비중', '11%'], ['원자재 의존도', '높음']],
-    signals: { stability: '보통', growth: '보통', volatility: '높음' },
-    riskTags: ['정책민감', '고부채', '원자재민감', '부동산민감'],
-    sensitivity: ['인프라 예산', '금리 변화', '철강·시멘트 가격', '부동산 정책'],
-    prompt: '건설 기업은 수주가 늘어도 금리와 원자재 가격을 함께 봐야 하는 이유가 무엇일까요?',
-  },
-  dogemars: {
-    story: 'AI 서버용 칩과 우주 통신 장비를 함께 설계하는 미국 기술 기업입니다. 2014년 위성 데이터 처리 칩 회사로 출발해 AI 가속기와 저궤도 통신 반도체로 사업을 넓혔습니다.',
-    metrics: [['매출', '6.8조 원'], ['영업이익률', '13.6%'], ['부채비율', '96%'], ['현금보유', '1.4조 원'], ['R&D 비중', '24%'], ['수출비중', '72%'], ['원자재 의존도', '보통']],
-    signals: { stability: '보통', growth: '높음', volatility: '높음' },
-    riskTags: ['기술성장주', 'AI투자민감', '미국규제민감', '희토류민감'],
-    sensitivity: ['AI 투자 확대', '미국 기술 규제', '희토류 공급', '미국 국채금리'],
-    prompt: '기술주가 좋은 실적 기대에도 금리와 규제 뉴스에 크게 흔들리는 이유는 무엇일까요?',
-  },
-  riverbank: {
-    story: '중소기업 대출과 디지털 예금을 주력으로 하는 한국 은행입니다. 지역 기업금융에서 출발해 모바일 예금과 소상공인 대출 플랫폼으로 성장했습니다.',
-    metrics: [['매출', '4.2조 원'], ['영업이익률', '13.8%'], ['부채비율', '은행업 특성상 높음'], ['현금보유', '유동성 높음'], ['R&D 비중', '3%'], ['수출비중', '낮음'], ['원자재 의존도', '낮음']],
-    signals: { stability: '높음', growth: '보통', volatility: '보통' },
-    riskTags: ['금리민감', '예금경쟁민감', '신용위험민감', '부동산민감'],
-    sensitivity: ['기준금리', '예금 특판', '부동산 경기', '신용위험'],
-    prompt: '은행끼리도 예금 경쟁과 대출 부실 위험에 따라 움직임이 다를 수 있는 이유는 무엇일까요?',
-  },
-  oceanair: {
-    story: '동아시아 노선과 해상·항공 복합 물류를 운영하는 한국 항공 기업입니다. 화물 운송으로 시작해 저가 여객 노선까지 넓혔지만 유가와 환율 부담이 큽니다.',
-    metrics: [['매출', '1.1조 원'], ['영업이익률', '2.7%'], ['부채비율', '246%'], ['현금보유', '1,800억 원'], ['R&D 비중', '1%'], ['수출비중', '22%'], ['원자재 의존도', '매우 높음']],
-    signals: { stability: '낮음', growth: '보통', volatility: '높음' },
-    riskTags: ['고부채', '유가민감', '환율민감', '경기민감'],
-    sensitivity: ['산유국 감산', '환율 급등', '전쟁 위험', '실업률 상승'],
-    prompt: '항공 기업은 왜 매출보다 유류비와 부채 부담을 먼저 봐야 할 때가 있을까요?',
-  },
-  purefood: {
-    story: '곡물 가공식품과 학교 급식용 간편식을 만드는 한국 식품 기업입니다. 1989년 지역 제분소로 시작해 안정적인 내수 식품 브랜드로 자리 잡았습니다.',
-    metrics: [['매출', '1.9조 원'], ['영업이익률', '6.2%'], ['부채비율', '64%'], ['현금보유', '5,200억 원'], ['R&D 비중', '6%'], ['수출비중', '18%'], ['원자재 의존도', '높음']],
-    signals: { stability: '높음', growth: '보통', volatility: '보통' },
-    riskTags: ['곡물민감', '방어주', '물가민감', '환율민감'],
-    sensitivity: ['곡물 공급 충격', '원/달러 환율', '소비심리', '물가 변화'],
-    prompt: '식품 기업은 방어주 성격이 있어도 곡물 가격에는 왜 민감할까요?',
-  },
-  metroinfra: {
-    story: '도시철도, 교량, 복합역세권 개발을 담당하는 한국 인프라 기업입니다. 공공 토목공사 중심에서 민간 복합개발로 확장해 부동산 경기와 금리에 민감합니다.',
-    metrics: [['매출', '2.8조 원'], ['영업이익률', '4.8%'], ['부채비율', '188%'], ['현금보유', '3,400억 원'], ['R&D 비중', '2%'], ['수출비중', '8%'], ['원자재 의존도', '매우 높음']],
-    signals: { stability: '낮음', growth: '보통', volatility: '높음' },
-    riskTags: ['고부채', '정책민감', '부동산민감', '원자재민감'],
-    sensitivity: ['인프라 예산', '부동산 규제', '금리 변화', '철강·시멘트 가격'],
-    prompt: '비슷한 건설 기업이라도 부채비율이 높으면 금리 인상기에 왜 더 흔들릴까요?',
-  },
-  bio: {
-    story: '항암제와 희귀질환 신약을 개발하는 한국 소형 바이오 기업입니다. 임상 결과에 따라 주가가 크게 출렁이며, 매출보다 R&D 투자가 훨씬 큰 전형적인 신약개발 회사입니다.',
-    metrics: [['매출', '430억 원'], ['영업이익률', '-22%'], ['부채비율', '38%'], ['현금보유', '1,200억 원'], ['R&D 비중', '58%'], ['수출비중', '12%'], ['원자재 의존도', '낮음']],
-    signals: { stability: '낮음', growth: '높음', volatility: '높음' },
-    riskTags: ['임상결과민감', '소형주', '현금소진위험', '뉴스 변동성'],
-    sensitivity: ['임상 시험 결과', '신약 승인', '금리 변화', '벤처 투자 심리'],
-    prompt: '매출은 작지만 R&D 투자가 매출보다 큰 회사를 어떻게 평가해야 할까요?',
-  },
-  sp500: {
-    story: '미국 대표 기업 묶음에 투자하는 ETF입니다. 한 기업이 아니라 미국 대형주의 평균적인 흐름을 따라가도록 설계되었습니다.',
-    metrics: [['구성 종목', '대형주 500개'], ['분산도', '높음'], ['기술주 비중', '높음'], ['배당성향', '보통'], ['환율노출', '있음'], ['국가노출', '미국'], ['변동성', '보통']],
-    signals: { stability: '높음', growth: '보통', volatility: '보통' },
-    riskTags: ['미국시장민감', '환율민감', '기술주비중', '분산투자'],
-    sensitivity: ['미국 금리', '미국 증시', '달러 환율', '기술주 규제'],
-    prompt: 'ETF는 분산투자가 되지만 왜 미국 전체 뉴스에는 민감할까요?',
-  },
-  kospi: {
-    story: '한국 대표 기업 묶음에 투자하는 ETF입니다. 반도체, 자동차, 금융 등 국내 대형주의 흐름을 압축해서 보여줍니다.',
-    metrics: [['구성 종목', '대형주 200개'], ['분산도', '높음'], ['수출주 비중', '높음'], ['배당성향', '보통'], ['환율노출', '있음'], ['국가노출', '한국'], ['변동성', '보통']],
-    signals: { stability: '보통', growth: '보통', volatility: '보통' },
-    riskTags: ['한국시장민감', '수출민감', '환율민감', '반도체비중'],
-    sensitivity: ['한국 수출', '반도체 경기', '환율 변화', '외국인 자금'],
-    prompt: '한국 지수 ETF는 왜 특정 대형 업종 뉴스에 함께 흔들릴 수 있을까요?',
-  },
-  realty: {
-    story: '도시 주거·상업 부동산 가격 흐름을 단순화한 지수입니다. 실제 건물이 아니라 부동산 시장 분위기를 학습하기 위한 가상 지표입니다.',
-    metrics: [['대출 의존도', '높음'], ['금리 민감도', '높음'], ['거래량 민감도', '높음'], ['정책 민감도', '높음'], ['임대수요', '보통'], ['공급탄력성', '낮음'], ['변동성', '보통']],
-    signals: { stability: '보통', growth: '보통', volatility: '보통' },
-    riskTags: ['금리민감', '정책민감', '대출민감', '경기민감'],
-    sensitivity: ['금리 변화', '대출 규제', '부동산 정책', '경기 둔화'],
-    prompt: '부동산은 왜 금리와 대출 규제에 크게 반응할 수 있을까요?',
-  },
-  oilFut: {
-    story: '원유 가격의 움직임을 반영하는 가상 원자재 지수입니다. 기업이 아니라 에너지 수요, 공급, 지정학적 불안이 가격 판단의 핵심입니다.',
-    metrics: [['기초자산', '원유'], ['수요 민감도', '높음'], ['공급 민감도', '매우 높음'], ['달러 민감도', '높음'], ['물가 연결성', '높음'], ['보관비용 영향', '있음'], ['변동성', '매우 높음']],
-    signals: { stability: '낮음', growth: '보통', volatility: '높음' },
-    riskTags: ['원자재', '유가민감', '지정학민감', '인플레이션민감'],
-    sensitivity: ['산유국 감산', '중동 긴장', '원유 재고', '글로벌 경기'],
-    prompt: '원유 가격지수은 왜 기업 실적보다 수요·공급 뉴스에 더 민감할까요?',
-  },
-  grainFut: {
-    story: '밀과 옥수수 같은 주요 곡물 가격 기대를 반영하는 식량 원자재 지수입니다. 기후, 전쟁, 비료, 물류 이슈가 모두 연결됩니다.',
-    metrics: [['기초자산', '밀·옥수수'], ['기후 민감도', '매우 높음'], ['비료 민감도', '높음'], ['물류 민감도', '높음'], ['물가 연결성', '높음'], ['수출규제 영향', '높음'], ['변동성', '높음']],
-    signals: { stability: '낮음', growth: '보통', volatility: '높음' },
-    riskTags: ['식량민감', '기후민감', '물가민감', '원자재'],
-    sensitivity: ['곡창지대 가뭄', '수출 제한', '비료 가격', '해상 운송'],
-    prompt: '곡물 가격 변화가 식품 기업과 물가, 금리까지 연결되는 이유는 무엇일까요?',
-  },
-  usBond: {
-    story: '미국 정부가 발행한 10년 만기 국채를 단순화한 자산입니다. 안전자산 성격이 있지만 금리와 재정 이슈에 따라 가격 변동 가능성이 생깁니다.',
-    metrics: [['발행자', '미국 정부'], ['신용위험', '낮음'], ['금리 민감도', '높음'], ['안전자산 선호', '높음'], ['달러 민감도', '높음'], ['만기', '10년'], ['변동성', '보통']],
-    signals: { stability: '높음', growth: '낮음', volatility: '보통' },
-    riskTags: ['안전자산', '금리민감', '달러민감', '재정이슈민감'],
-    sensitivity: ['미국 금리', '인플레이션', '경기 침체 우려', '미국 재정적자'],
-    prompt: '안전자산인 국채도 금리가 움직이면 가격 변동 가능성이 커지는 이유는 무엇일까요?',
-  },
-  argBond: {
-    story: '아르헨티나 정부가 발행한 고위험 국채를 단순화한 자산입니다. 높은 이자 기대가 있지만 환율, 정치, 신용등급 이슈에 크게 민감합니다.',
-    metrics: [['발행자', '아르헨티나 정부'], ['신용위험', '높음'], ['금리 민감도', '높음'], ['통화가치 민감도', '매우 높음'], ['원자재 수출 영향', '있음'], ['만기', '중장기'], ['변동성', '매우 높음']],
-    signals: { stability: '낮음', growth: '보통', volatility: '높음' },
-    riskTags: ['고위험채권', '신용등급민감', '환율민감', '정치위험'],
-    sensitivity: ['IMF 협상', '신용등급 하향', '통화가치 급락', '원자재 수출'],
-    prompt: '채권은 안전하다고만 생각하기 쉬운데, 저신용 국가 채권은 왜 위험자산처럼 움직일까요?',
-  },
-  goldFut: {
-    story: '국제 금 가격의 움직임을 단순화한 가상 가격지수입니다. 위기·인플레이션·실질금리 하락 국면에서 안전자산으로 주목받습니다.',
-    metrics: [['자산 유형', '귀금속 가격지수'], ['거래 시장', '글로벌'], ['주요 변수', '실질금리·달러'], ['안전자산성', '높음'], ['배당/이자', '없음'], ['게임 보관 비용', '없음'], ['변동성', '중간']],
-    signals: { stability: '높음', growth: '보통', volatility: '보통' },
-    riskTags: ['안전자산', '인플레이션헤지', '환율민감', '달러반대'],
-    sensitivity: ['실질금리 변화', '달러 강세/약세', '지정학적 위기', '인플레이션 기대'],
-    prompt: '금이 위기에 강한 자산이라고 하는데, 왜 항상 오르지는 않을까요?',
-  },
-  usdKrw: {
-    story: '원/달러 환율을 추종하는 ETN입니다. 환율이 오르면 가격이 오르고, 떨어지면 가격이 떨어지는 외환 파생 상품입니다.',
-    metrics: [['추종 대상', '원/달러 환율'], ['거래 시장', '외환'], ['주요 변수', '한미 금리차'], ['안전자산성', '보통'], ['배당/이자', '없음'], ['게임 내 보유 비용', '없음'], ['변동성', '낮음']],
-    signals: { stability: '보통', growth: '보통', volatility: '낮음' },
-    riskTags: ['외환', '한미금리차민감', '거시지표연동', '위기시 강세'],
-    sensitivity: ['미국 금리 인상', '한미 금리차', '경상수지', '외국인 자금 흐름'],
-    prompt: '환율 상승이 우리 경제와 자산 가격에 어떤 영향을 줄까요?',
-  },
-};
 
 const productLearningDetails = {
   sp500: {
@@ -5067,9 +4869,9 @@ function TeacherSubmissionPanel({ players, submissions, gameFinished, allSubmiss
       <div className="submission-list">
         {submittedRows.map((submission) => (
           <article key={submission.nickname}>
-            <span>제출</span>
+            <span>{submission.submissionMethod==='teacher-close'?'교사 마감':'학생 제출'}</span>
             <strong>{submission.nickname}</strong>
-            <em>{submission.investorType}</em>
+            <em>{['good','improve','next'].filter(k=>submission.reflection?.[k]?.trim()).length}/3개 후기 작성</em>
             <small>
               {submission.mode === 'team' ? `${submission.teamName || '모둠'} · ` : ''}
               {submission.submissionMethod === 'teacher-close' ? '교사 마감 제출 · ' : ''}
@@ -5879,6 +5681,14 @@ function FinalReport({
 
       {finalRoundEditor}
       <h3 className="print-hide">나의 최종 후기</h3>
+      {Object.values(reportRoundReflections).some(a=>a?.forecast) && <section className="mc-plan">
+        <strong>한 분기를 골라 예상과 결과가 달랐던 이유를 적어 보세요.</strong>
+        {Object.entries(reportRoundReflections).map(([q,a])=>{
+          const f=a?.forecast;
+          const actual=reportRoundResults.find(x=>Number(x.round)===Number(q))?.pricing?.comparison;
+          return f && <p key={q}>{q}분기 · {f.name} {f.direction} 예상 ({f.reason}){actual?.id===f.asset?' → 실제 '+actual.direction:''}</p>;
+        })}
+      </section>}
       <div className="reflection-grid print-hide">
         <label>
           잘한 점
@@ -6927,6 +6737,7 @@ function TeacherRoomHistory({ ownerId, roomId }) {
 }
 
 function HostSetupView({
+  changeLesson, lessonPending,
   roomReady,
   roomPin,
   hostId,
@@ -6994,6 +6805,7 @@ function HostSetupView({
             </div>
           </div>
 
+          <LessonPicker seed={economicSeed} change={changeLesson} disabled={roomExpired || lessonPending} />
           <div className="setup-options-grid">
             <article>
               <div>
@@ -7007,7 +6819,7 @@ function HostSetupView({
                     type="button"
                     key={option}
                     onClick={() => onTotalRoundsChange(option)}
-                    disabled={roomExpired}
+                    disabled={roomExpired || lessonPending || (option===12 && Boolean(economicSeed?.lesson))}
                   >
                     {option === 4 ? '4라운드 1년형' : '12라운드 3년형'}
                   </button>
@@ -7116,7 +6928,7 @@ function HostSetupView({
           </div>
 
           <div className="setup-actions">
-            <button className="command primary" type="button" onClick={onGameStart} disabled={roomExpired}>
+            <button className="command primary" type="button" onClick={onGameStart} disabled={roomExpired || lessonPending}>
               <Play size={19} aria-hidden="true" />
               게임 시작
             </button>
@@ -7170,6 +6982,7 @@ function HostSetupView({
 }
 
 function HostView({
+  changeLesson, lessonPending,
   roomReady,
   roomPin,
   hostId,
@@ -7251,6 +7064,7 @@ function HostView({
   salaryPaidRounds,
   tradeLogs,
 }) {
+  const planned = lessons[economicSeed?.lesson]?.chapters[round-1];
   const marketRoundEvents = currentRoundEvents.filter((event) => !isCorporateRiskEvent(event));
   const corporateRiskEvents = currentRoundEvents.filter(isCorporateRiskEvent);
   const eventLimitReached = marketRoundEvents.length >= MAX_EVENTS_PER_ROUND;
@@ -7314,7 +7128,7 @@ function HostView({
 
   if (!gameStarted) {
     return (
-      <HostSetupView
+      <HostSetupView changeLesson={changeLesson} lessonPending={lessonPending}
         roomReady={roomReady}
         roomPin={roomPin}
         hostId={hostId}
@@ -7356,14 +7170,17 @@ function HostView({
 
         {marketControls}
         <CityLessonPath phase={phase} final={finalRoundClosed} />
+        <LessonControl seed={economicSeed} change={changeLesson} round={round} phase={phase} participants={players.length}
+          count={forecastSummary(studentStates, round, false).count} disabled={lessonPending || roomExpired}
+          custom={phase==='setup' ? Boolean(currentRoundEvents.length) : marketRoundEvents[0]?.templateId!==planned?.event} />
         <section className="city-teacher-action" aria-label="현재 수업 단계 조작">
           <div className="round-meter">
             <span>현재 라운드</span><strong>{round}</strong><small>/ {totalRounds} 분기</small>
           </div>
           <div className="city-teacher-actions">
             {phase === 'setup' && (
-              <button className="command primary" type="button" onClick={() => onStartRound(currentRoundEvents.length ? 'normal' : 'none')} disabled={roomExpired || isPaused}>
-                <Play size={19} aria-hidden="true" />{marketRoundEvents.length || corporateRiskEvents.length ? '뉴스 공개하고 라운드 시작' : '뉴스 없이 라운드 시작'}
+              <button className="command primary" type="button" onClick={() => onStartRound(currentRoundEvents.length ? 'normal' : planned ? 'lesson' : 'none')} disabled={roomExpired || isPaused}>
+                <Play size={19} aria-hidden="true" />{marketRoundEvents.length || corporateRiskEvents.length ? '뉴스 공개하고 라운드 시작' : planned ? '시나리오 뉴스로 시작' : '뉴스 없이 라운드 시작'}
               </button>
             )}
             {['open', 'closing'].includes(phase) && (
@@ -7395,6 +7212,7 @@ function HostView({
             )}
             <details className="city-more-actions">
               <summary>수업 관리</summary>
+              {planned && phase==='setup' && !currentRoundEvents.length && <button className="command secondary" type="button" disabled={roomExpired||isPaused} onClick={()=>onStartRound('none')}>뉴스 없이 라운드 시작</button>}
               {phase === 'setup' && !currentRoundEvents.length && <button className="command secondary" type="button" onClick={onStartWithRandomIssues} disabled={roomExpired || isPaused}><Shuffle size={18} aria-hidden="true" />랜덤 이슈 3개로 장 시작</button>}
               {phase === 'setup' && !currentRoundEvents.length && corporateRiskEnabled && <button className="command secondary" type="button" onClick={onStartWithRandomIssuesAndCorporateRisk} disabled={roomExpired || isPaused}>랜덤 이슈 3개 + 기업 리스크</button>}
               <button className="command danger" type="button" onClick={onRequestReset}><RotateCcw size={18} aria-hidden="true" />초기화</button>
@@ -7809,6 +7627,7 @@ function RoundNoteHistory({ round, phase, gameStarted, roundNotes, roundNoteDraf
 }
 
 function StudentView({
+  seed, onForecast, teamIndex,
   roomPin,
   onRoomPinChange,
   round,
@@ -7850,7 +7669,7 @@ function StudentView({
   setStudentNumber,
   studentPasscode,
   setStudentPasscode,
-  studentJoinError,
+  studentJoinError, joining, joinWait, cancelWait,
   joined,
   onJoin,
   teamAccounts,
@@ -7908,6 +7727,7 @@ function StudentView({
   const searchRef = useRef(null);
   const [orderSide, setOrderSide] = useState('buy');
   const [assetSearch, setAssetSearch] = useState('');
+  const [browseAll, setBrowseAll] = useState(false);
 
   function openOrder(assetId, side = 'buy') {
     setSelectedAssetId(assetId);
@@ -7981,6 +7801,19 @@ function StudentView({
   const canUseAccount = !teamMode || (teamTradeAllowed && !activeTeam?.bankrupt);
   const tradeDisabledReason = activeTeam?.bankrupt ? '모둠 파산' : teamTradeLockedByOther ? `${activeTeam.tradeHolder} 거래 중` : '거래권 필요';
 
+  const revealStep=showStage(seed,round);
+  const holdingReveal=phase==='closed' && revealStep<2;
+  const topic=lessonQuestion(seed?.lesson,round,currentRoundEvents,assets);
+  const showShortlist=topic?.event && phase==='open' && !browseAll;
+  const listedAssets=showShortlist ? assets.filter(asset=>asset.id===topic.asset.id || asset.id===selectedAssetId || portfolio[asset.id]>0) : searchedAssets;
+  function inspectAsset(id){
+    setActiveTab('trade');
+    setStudentAssetTypeFilter('all');
+    setStudentAssetThemeFilter('all');
+    setAssetSearch('');
+    openOrder(id);
+    requestAnimationFrame(()=>ticketRef.current?.scrollIntoView({block:'center'}));
+  }
   if (!joined) {
     return (
       <main className="join-screen">
@@ -7990,7 +7823,7 @@ function StudentView({
           <h1>PIN, 학급 번호, 수업용 이름을 입력하세요.</h1>
           <label>
             방 PIN
-            <input
+            <input disabled={joining}
               value={roomPin}
               onChange={(event) => onRoomPinChange(event.target.value.replace(/[^\d]/g, '').slice(0, 6))}
               inputMode="numeric"
@@ -8006,15 +7839,15 @@ function StudentView({
           </div>
           <label>
             학급 번호
-            <input value={studentNumber} onChange={(event) => setStudentNumber(event.target.value.replace(/[^\d]/g, '').slice(0, 2))} inputMode="numeric" placeholder="1~40" aria-label="학급 번호" />
+            <input disabled={joining} value={studentNumber} onChange={(event) => setStudentNumber(event.target.value.replace(/[^\d]/g, '').slice(0, 2))} inputMode="numeric" placeholder="1~40" aria-label="학급 번호" />
           </label>
           <label>
             수업용 이름(별칭)
-            <input value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="예: 새싹" aria-label="수업용 이름(별칭)" />
+            <input disabled={joining} maxLength={20} value={nickname} onChange={(event) => setNickname(event.target.value)} placeholder="예: 새싹" aria-label="수업용 이름(별칭)" />
           </label>
           <label>
             개인 비밀번호
-            <input
+            <input disabled={joining}
               type="password"
               value={studentPasscode}
               onChange={(event) => setStudentPasscode(event.target.value.replace(/[^\d]/g, '').slice(0, 6))}
@@ -8033,7 +7866,7 @@ function StudentView({
                     type="button"
                     key={team.key}
                     onClick={() => setSelectedTeamKey(team.key)}
-                    disabled={team.bankrupt}
+                    disabled={joining || team.bankrupt}
                   >
                     {team.name}
                   </button>
@@ -8041,10 +7874,15 @@ function StudentView({
               </div>
             </div>
           ) : null}
+          {joinWait && <div className="mc-plan">
+            <strong role="status">같은 네트워크에서 입장이 몰렸어요.</strong>
+            <p>입력한 내용은 유지됩니다. 이 화면을 열어 두면 {new Date(joinWait).toLocaleTimeString('ko-KR')}에 다시 시도해요. 순서에 따라 20분 이상 걸릴 수 있어요.</p>
+            <button type="button" className="command secondary" onClick={cancelWait}>대기 취소하고 수정</button>
+          </div>}
           {studentJoinError ? <p className="auth-error">{studentJoinError}</p> : null}
-          <button className="command primary wide" type="button" onClick={onJoin} disabled={!/^[0-9]{6}$/.test(roomPin) || !nickname.trim() || !studentNumber || !/^[0-9]{6}$/.test(studentPasscode)}>
+          <button className="command primary wide" type="button" onClick={onJoin} disabled={joining || !/^[0-9]{6}$/.test(roomPin) || !nickname.trim() || !studentNumber || !/^[0-9]{6}$/.test(studentPasscode)}>
             <LogIn size={19} aria-hidden="true" />
-            {roomFull ? '기존 자리로 재입장' : '입장하기'}
+            {joinWait ? '자동 재시도 대기 중' : joining ? '내 자리 확인 중…' : roomFull ? '기존 자리로 재입장' : '입장하기'}
           </button>
           <p className="help-text">별칭과 후기에는 실명, 연락처 등 학생을 알아볼 수 있는 내용을 쓰지 마세요.</p>
           <PrivacyTools studentDevice />
@@ -8066,6 +7904,13 @@ function StudentView({
           <div className="pin-badge">{roomPin}</div>
         </header>
 
+        {holdingReveal ? <section className="mc-plan mc-student">
+          <small>{round}분기 · 장 마감</small>
+          <h3>{revealStep===0?'우리 반은 어떻게 예상했을까요?':'사건 결과가 발표됐어요'}</h3>
+          <p>{roundReflections?.[round]?.forecast ? '내 예상 '+roundReflections[round].forecast.direction+' · '+roundReflections[round].forecast.reason : '친구와 선택의 이유를 나눠 보세요.'}</p>
+          {revealStep===1 && currentRoundEvents.map(e=><b key={e.id}>{outcomeStory(seed?.lesson,round,{title:e.title,result:e.didApply?'실현':'무산'}) || (e.didApply?e.title+' · 실현':e.failureTitle)}</b>)}
+          <p>교실 앞 화면을 보세요. 선생님이 가격을 공개하면 내 계좌와 기록이 열립니다.</p>
+        </section> : <>
         <p className={`student-save-status ${studentSaveStatus.status}`} role="status" aria-live="polite">
           {studentSaveStatus.message}
         </p>
@@ -8084,7 +7929,12 @@ function StudentView({
           </section>
         ) : null}
 
-        {teamMode ? (
+        {phase==='open' && gameStarted && <StudentDecision key={round} topic={topic} round={round}
+          forecast={roundReflections?.[round]?.forecast} onSave={onForecast} inspect={inspectAsset}
+          teamIndex={teamMode?teamIndex:null} disabled={isPaused} />}
+        {phase==='closed' && latestRoundSummary?.round===round && <StudentRecap result={latestRoundSummary?.pricing?.comparison}
+          forecast={roundReflections?.[round]?.forecast} logs={roundLogs} round={round} teamMode={teamMode} answers={roundReflections} finished={gameFinished} />}
+        {teamMode && !gameFinished ? (
           <section className={activeTeam?.bankrupt ? 'team-trade-panel bankrupt' : 'team-trade-panel'} aria-label="모둠 거래권">
             <div>
               <span>공유 계좌</span>
@@ -8367,8 +8217,11 @@ function StudentView({
 
         <div className="city-trading-layout">
         <section className="mobile-stock-list city-stock-list" aria-label="투자 상품 목록">
-          <h2>투자 상품</h2>
-          <label className="city-search">종목 검색
+          <h2>{showShortlist?'이번 질문 · 선택 · 보유 상품':'투자 상품'}</h2>
+          {topic?.event && phase==='open' && <button className="command secondary" type="button" onClick={()=>setBrowseAll(!browseAll)}>
+            {showShortlist?'전체 상품 '+assets.length+'개 보기':'간단히 보기'}
+          </button>}
+          {!showShortlist && <><label className="city-search">종목 검색
             <input type="search" ref={searchRef} value={assetSearch} onChange={(event) => setAssetSearch(event.target.value)} placeholder="종목 이름 또는 산업" />
           </label>
           <AssetListControls
@@ -8380,8 +8233,8 @@ function StudentView({
             onThemeFilterChange={handleStudentAssetThemeFilterChange}
             visibleCount={searchedAssets.length}
             compact
-          />
-          {searchedAssets.map((asset) => {
+          /></>}
+          {listedAssets.map((asset) => {
             const change = getChange(asset);
             return (
               <button className={selectedAssetId === asset.id ? 'selected' : ''} type="button" key={asset.id} aria-pressed={selectedAsset.id === asset.id} onClick={() => openOrder(asset.id)}>
@@ -8393,7 +8246,7 @@ function StudentView({
               </button>
             );
           })}
-          {!searchedAssets.length ? <p className="empty-note">조건에 맞는 투자 상품이 없습니다.</p> : null}
+          {!listedAssets.length ? <p className="empty-note">조건에 맞는 투자 상품이 없습니다.</p> : null}
         </section>
 
                 <section className="trade-ticket city-ticket" aria-labelledby="trade-heading" ref={ticketRef} tabIndex={-1}>
@@ -8557,6 +8410,7 @@ function StudentView({
           </>
         ) : null}
         <PrivacyTools studentDevice />
+        </>}
       </section>
     </main>
   );
@@ -8602,6 +8456,24 @@ function priceRoundScenario({ assets, events, alerts, baseline, economicSeed }) 
   const totalImpact = clampQuarterlyImpactMap(combineImpacts(direct, macro, financial), assets);
   if (assets.some((asset) => asset.id === 'usdKrw')) totalImpact.usdKrw = macroMove.nextExchangeRate / baseline.startExchangeRate - 1;
   return { totalImpact, macroMove };
+}
+
+// Change just the news outcome. Keep the same opening price, passive noise and external shocks.
+function replayLesson({ topic, events, alerts, assets, context, passive, round, applied }) {
+  if (!topic?.event || events.length !== 1 || !events[0].published || getEventKey(events[0]) !== topic.event) return null;
+  const asset = topic.asset;
+  const other = priceRoundScenario({
+    assets, events: resolveRoundScenario(events, [!applied], assets), alerts,
+    baseline: context, economicSeed: context.economicSeed,
+  });
+  const correction = expectationCorrection(other.totalImpact, context.expectedImpact)[asset.id] ?? 0;
+  const impact = (1+correction)*(1+(passive[asset.id] ?? 0))-1;
+  const [before] = moveAssetsLocally([asset], { [asset.id]: impact }, [], round,
+    { ...other.macroMove, startExchangeRate: context.startExchangeRate }, {}, context.volatilityMode, { [asset.id]: 0 });
+  const [after] = exDividendAssets([before], round);
+  const paid = asset.type==='bond' ? (asset.faceValue??0)*(asset.couponRate??0) : before.price-after.price;
+  const result = lessonResult(topic,asset.price,after.price,context.depositAnnualRate,paid);
+  return result ? { closing:after.price, gain:result.gain, applied:!applied } : null;
 }
 
 function expectedRoundPricing({ assets, events, alerts, baseline, economicSeed }) {
@@ -8662,6 +8534,7 @@ export function App() {
   const [volatilityMode, setVolatilityMode] = useState('standard');
   const [corporateRiskEnabled, setCorporateRiskEnabled] = useState(false);
   // Week 2 K — 방 생성 시 부여되는 3가지 난수 시드 (게임마다 약간씩 다른 경제 조건)
+  const [lessonPending,setLessonPending]=useState(false);
   const [economicSeed, setEconomicSeed] = useState(null);
   const [gameStarted, setGameStarted] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -8692,6 +8565,13 @@ export function App() {
   const [nickname, setNickname] = useState(supabaseConfigured ? '' : '지민');
   const [studentNumber, setStudentNumber] = useState(supabaseConfigured ? '' : '1');
   const [studentPasscode, setStudentPasscode] = useState('');
+  const [joining, setJoining] = useState(false);
+  const [joinWait, setJoinWait] = useState(null);
+  const joinController = useRef(null);
+  useEffect(() => {
+    if (view !== 'student') return undefined;
+    return () => joinController.current?.abort();
+  }, [view]);
   const [studentJoinError, setStudentJoinError] = useState('');
   const [studentPasscodeHash, setStudentPasscodeHash] = useState('');
   const [studentAuthUserId, setStudentAuthUserId] = useState('');
@@ -8742,6 +8622,7 @@ export function App() {
   const [roundClosing, setRoundClosing] = useState(false);
   const remoteRefreshVersion = useRef(0);
   const studentStateSaveTimer = useRef(null);
+  const lastLearningWrite = useRef(null);
   const toastTimerRef = useRef(null);
   const shownToastIdsRef = useRef(new Set());
   const [teacherRoomCheck, setTeacherRoomCheck] = useState(null);
@@ -8891,11 +8772,11 @@ export function App() {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [allSubmissionsComplete, finalReportsDownloaded, gameFinished, hostAuthenticated, joined, remoteRoomId, showToast]);
 
-  const [marketVisibility, setMarketVisibility] = useState({ ranks: true, trades: true });
+  const [marketVisibility, setMarketVisibility] = useState({ ranks: false, trades: true });
   const marketSnapshot = useMemo(() => {
     if (!hostAuthenticated || !roomReady || roomExpired || remoteRoomId) return null;
     const closed = ['closed', 'ended'].includes(phase);
-    const publicAssets = assets.map((asset) => ({ id: asset.id, name: asset.name, price: asset.price, change: getChange(asset) }));
+    const publicAssets = assets.map((asset) => ({ id: asset.id, name: asset.name, type: asset.type, price: asset.price, reference: asset.openingReferencePrice ?? asset.history.at(-2) ?? asset.price, change: getChange(asset) }));
     const accounts = teamMode
       ? teamAccounts.filter((team) => players.some((player) => player.teamKey === team.key)).map((team) => team.tradeLogs)
       : studentStates.filter((student) => !joined || Number(student.studentNumber) !== Number(studentNumber)).map((student) => student.tradeLogs);
@@ -8905,22 +8786,29 @@ export function App() {
         .map((row) => !teamMode && joined && Number(row.studentNumber) === Number(studentNumber)
           ? { ...row, nominalReturnRate: getInvestmentReturnRate(studentTotalAsset, investedPrincipal) }
           : row))
-        .slice(0, 5)
         .map((row) => ({ label: teamMode ? row.name : row.studentNumber + '번', rate: row.nominalReturnRate, rank: row.rank }))
       : [];
     const news = (triggeredEventsByRound[round] ?? []).filter((event) => event.published).map((event) => ({
       title: closed && event.didApply === false ? event.failureTitle ?? event.title : event.title,
       detail: closed && event.didApply === false ? event.failureDetail ?? event.detail : event.detail,
+      relatedStockIds: closed ? [] : publicAssets.filter(({ id, type }) => type === 'stock' && Number.isFinite(event.impact?.[id]) && event.impact[id] !== 0).map(({ id }) => id),
+      stockFactors: closed && (event.didApply || event.outcomeType === 'reverse')
+        ? publicAssets.filter(({ id, type }) => type === 'stock' && Number.isFinite(event.resolvedImpact?.[id]) && event.resolvedImpact[id] !== 0)
+          .map(({ id }) => ({ id, direction: event.resolvedImpact[id] > 0 ? 'up' : 'down' }))
+        : [],
       result: closed && typeof event.didApply === 'boolean' ? (event.didApply ? '실현' : '무산') : '',
     }));
     return {
-      pin: roomPin, round, totalRounds, closed, teamMode, baseRate, exchangeRate, priceIndex,
+      pin: roomPin, round, totalRounds, phase, closed, teamMode, baseRate, exchangeRate, priceIndex,
+      lesson:economicSeed?.lesson, step:showStage(economicSeed,round),
+      comparison:latestRoundSummary?.pricing?.comparison,
+      ...forecastSummary(joined?[...studentStates.filter(s=>+s.studentNumber!==+studentNumber),{roundReflections}]:studentStates,round,closed),
       status: !gameStarted ? '입장 대기' : phase === 'ended' ? '수업 종료' : finalRoundClosed ? '보고서 제출' : isPaused ? '일시 정지' : phaseLabels[phase],
       local: true, participants: players.length, assets: publicAssets, ranks, news,
       showRanks: marketVisibility.ranks, showTrades: marketVisibility.trades,
       trades: marketVisibility.trades ? summarizeMarketTrades(accounts, round, publicAssets) : [],
     };
-  }, [hostAuthenticated, roomReady, roomExpired, phase, assets, teamMode, teamAccounts, players, studentStates, remoteRoomId, joined, studentNumber, tradeLogs, marketVisibility, gameStarted, finalResultRows, triggeredEventsByRound, round, roomPin, totalRounds, baseRate, exchangeRate, priceIndex, finalRoundClosed, isPaused, studentTotalAsset, investedPrincipal]);
+  }, [economicSeed, latestRoundSummary, roundReflections, hostAuthenticated, roomReady, roomExpired, phase, assets, teamMode, teamAccounts, players, studentStates, remoteRoomId, joined, studentNumber, tradeLogs, marketVisibility, gameStarted, finalResultRows, triggeredEventsByRound, round, roomPin, totalRounds, baseRate, exchangeRate, priceIndex, finalRoundClosed, isPaused, studentTotalAsset, investedPrincipal]);
   const openMarket = useMarketProjection(marketSnapshot);
 
   const applyRemoteRoomBundle = useCallback((bundle) => {
@@ -9304,7 +9192,10 @@ export function App() {
   }, [effectiveCash, effectiveDeposit, investedPrincipal, joined, nickname, remoteRoomId, selectedTeamKey, studentAuthUserId, studentNumber, studentPasscodeHash, studentSessionToken, studentTotalAsset, teamMode]);
 
   useEffect(() => {
-    if (!supabaseConfigured || !remoteRoomId || !joined || !studentPasscodeHash || !nickname.trim()) return undefined;
+    if (!supabaseConfigured || !remoteRoomId || !joined || !studentSessionToken || !nickname.trim() || submittedReport) return undefined;
+    // Quotes and team balances refresh often. Only changed learning data needs a write.
+    const key = JSON.stringify([remoteRoomId, studentNumber, roundNotes, roundReflections, reflection]);
+    if (lastLearningWrite.current === key) return undefined;
     const nextState = {
       studentNumber: Number(studentNumber),
       nickname: nickname.trim(),
@@ -9337,9 +9228,11 @@ export function App() {
 
     window.clearTimeout(studentStateSaveTimer.current);
     studentStateSaveTimer.current = window.setTimeout(() => {
-      setStudentSaveStatus({ status: 'saving', message: '계좌를 서버에 저장하는 중입니다.' });
+      lastLearningWrite.current = key;
+      setStudentSaveStatus({ status: 'saving', message: '학습 기록을 서버에 저장하는 중입니다.' });
       upsertRemoteStudentState(remoteRoomId, nextState)
         .then((savedState) => {
+          if (lastLearningWrite.current !== key) return;
           if (savedState) {
             rememberStudentState(savedState);
             cacheStudentState(remoteRoomId || roomPin, studentNumber, {
@@ -9353,20 +9246,22 @@ export function App() {
           }
         })
         .catch((error) => {
-          setSyncStatus(`학생 계좌 저장 실패: ${error.message}`);
-          setStudentSaveStatus({ status: 'error', message: '계좌 저장 실패 · 인터넷 연결을 확인한 뒤 다시 시도하세요.' });
+          if (lastLearningWrite.current !== key) return;
+          lastLearningWrite.current = null;
+          setSyncStatus(`학습 기록 저장 실패: ${error.message}`);
+          setStudentSaveStatus({ status: 'error', message: '학습 기록 저장 실패 · 인터넷 연결을 확인한 뒤 다시 시도하세요.' });
           showToast({
             id: 'student-account-save-error',
-            title: '학생 계좌가 서버에 저장되지 않았습니다.',
+            title: '학습 기록이 서버에 저장되지 않았습니다.',
             message: '화면을 닫지 말고 인터넷 연결을 확인해주세요.',
             tone: 'error',
             duration: 6000,
           });
         });
-    }, 100);
+    }, 450);
 
     return () => window.clearTimeout(studentStateSaveTimer.current);
-  }, [activeTeam.lastDividendRound, activeTeam.tradeLogs, activeTeam.roundLogs, depositPrincipal, effectiveCash, effectiveDeposit, effectiveDepositInterestEarned, effectivePortfolio, gameStarted, initialCapitalGranted, joined, lastDividendRound, nickname, phase, reflection, remoteRoomId, roomPin, round, roundLogs, roundNotes, roundReflections, salaryPaidRounds, selectedTeamKey, showToast, studentAuthUserId, studentNumber, studentPasscodeHash, teamMode, tradeLogs]);
+  }, [activeTeam.lastDividendRound, activeTeam.tradeLogs, activeTeam.roundLogs, depositPrincipal, effectiveCash, effectiveDeposit, effectiveDepositInterestEarned, effectivePortfolio, gameStarted, initialCapitalGranted, joined, lastDividendRound, nickname, phase, reflection, remoteRoomId, roomPin, round, roundLogs, roundNotes, roundReflections, salaryPaidRounds, selectedTeamKey, showToast, studentAuthUserId, studentNumber, studentPasscodeHash, studentSessionToken, submittedReport, teamMode, tradeLogs]);
 
   useEffect(() => {
     if (!joined || !studentNumber) return;
@@ -9647,6 +9542,37 @@ export function App() {
     }
   }
 
+  async function changeLesson(patch) {
+    const setting = 'lesson' in patch;
+    if (roomExpired || lessonPending || (setting ? gameStarted || phase!=='setup' : phase!=='closed')) return;
+    setLessonPending(true);
+    try {
+      const next = {...(economicSeed || createEconomicSeed()), ...patch};
+      const values = {economic_seed:next};
+      if(setting && patch.lesson)values.total_rounds=4;
+      if(remoteRoomId)await updateRemoteRoom(remoteRoomId,values,{game_started:gameStarted,current_round:round,phase});
+      setEconomicSeed(next);
+      if(values.total_rounds)setTotalRounds(values.total_rounds);
+    }catch(error){showToast({title:'수업 설정을 확인하세요.',message:error.message,tone:'error'});}
+    finally{setLessonPending(false);}
+  }
+
+  async function handleForecast(forecast) {
+    if(isPaused || phase!=='open')throw new Error('거래 중에만 기록할 수 있어요.');
+    const answer={...(roundReflections[round] || {}),forecast};
+    const answers={...roundReflections,[round]:answer};
+    if(remoteRoomId){
+      window.clearTimeout(studentStateSaveTimer.current);
+      const saved=await upsertRemoteStudentState(remoteRoomId,{studentNumber,roundNotes,roundReflections:answers,reflection});
+      if(saved?.roundReflections?.[round]?.forecast?.direction!==forecast.direction)throw new Error('기록을 확인하지 못했습니다.');
+      lastLearningWrite.current = JSON.stringify([remoteRoomId, studentNumber, roundNotes, answers, reflection]);
+      rememberStudentState(saved);
+    } else {
+      rememberStudentState({ ...captureLocalAccount(), roundReflections: answers });
+    }
+    setRoundReflections(answers);
+  }
+
   async function handleTotalRoundsChange(nextTotalRounds) {
     if (roomExpired || phase !== 'setup' || gameStarted || !ROUND_OPTIONS.includes(nextTotalRounds)) return;
     try {
@@ -9751,8 +9677,14 @@ export function App() {
       return;
     }
 
+    if (joinController.current) return;
+    const controller = new AbortController();
+    joinController.current = controller;
+    const { signal } = controller;
     try {
       let studentAuthUser = null;
+      setJoining(true);
+      setStudentJoinError('');
       let joinRoomId = remoteRoomId;
       let joinPlayers = players;
       let joinRoomMode = teamMode;
@@ -9761,12 +9693,13 @@ export function App() {
       let joinPhase = phase;
 
       if (supabaseConfigured) {
-        studentAuthUser = await ensureAnonymousStudentSession();
         const latestBundle = await fetchRemoteRoomPreviewByPin(roomPin);
         if (!latestBundle?.room) {
           setStudentJoinError('해당 PIN의 수업 방을 찾을 수 없습니다. 교사에게 PIN을 확인하세요.');
           return;
         }
+        studentAuthUser = await waitForStudentSession(ensureAnonymousStudentSession, signal, setJoinWait);
+        signal.throwIfAborted();
         joinRoomId = latestBundle.room.id;
         joinPlayers = latestBundle.players ?? [];
         joinRoomMode = (latestBundle.room.mode ?? 'individual') === 'team';
@@ -9815,16 +9748,16 @@ export function App() {
         : null;
       const playerToStore = savedPlayer ?? nextPlayer;
       const resolvedSessionToken = playerToStore.sessionToken || nextSessionToken;
+      let remoteSavedState;
       if (joinRoomId && savedPlayer) {
+        storeStudentSessionToken(roomPin, parsedNumber, resolvedSessionToken);
         const fullBundle = await fetchRemoteRoomById(joinRoomId);
-        if (fullBundle) {
-          applyRemoteRoomBundle(fullBundle);
-          joinPlayers = fullBundle.players ?? [];
-        }
+        if (!fullBundle) throw new Error('수업 방을 불러오지 못했습니다. 같은 번호로 다시 입장하세요.');
+        applyRemoteRoomBundle(fullBundle);
+        remoteSavedState = fullBundle.studentStates.find(state => Number(state.studentNumber) === parsedNumber);
+        if (!remoteSavedState) throw new Error('계좌를 불러오지 못했어요. 같은 번호로 다시 입장하세요.');
       }
-      const remoteSavedState = joinRoomId
-        ? await fetchRemoteStudentState(joinRoomId, parsedNumber)
-        : studentStates.find((state) => Number(state.studentNumber) === parsedNumber);
+      if (!joinRoomId) remoteSavedState = studentStates.find((state) => Number(state.studentNumber) === parsedNumber);
       const cachedState = loadCachedStudentState(joinRoomId || roomPin, parsedNumber);
       const validCachedState = cachedState && (!cachedState.passcodeHash || cachedState.passcodeHash === passcodeHash)
         ? cachedState
@@ -9858,9 +9791,15 @@ export function App() {
         setInitialCapitalGranted(true);
       }
       setStudentJoinError('');
+      lastLearningWrite.current = null;
+      setStudentPasscode('');
       setJoined(true);
     } catch (error) {
-      setStudentJoinError(anonymousSessionErrorMessage(error));
+      if (!signal.aborted) setStudentJoinError(anonymousSessionErrorMessage(error));
+    } finally {
+      joinController.current = null;
+      setJoinWait(null);
+      setJoining(false);
     }
   }
 
@@ -10123,7 +10062,8 @@ export function App() {
   }
 
   async function handleNextRound() {
-    if (roomExpired || phase !== 'closed' || round >= totalRounds) return;
+    if (roomExpired || phase !== 'closed' || round >= totalRounds || lessonPending) return;
+    if(showStage(economicSeed,round)<2 && !window.confirm('가격을 공개하지 않고 다음 분기로 건너뛸까요?'))return;
     const nextRound = Math.min(round + 1, totalRounds);
     if (remoteRoomId) {
       try {
@@ -10230,7 +10170,12 @@ export function App() {
         resolvedImpact: normalizeEventImpact(alert.impact ?? {}, assets),
       }));
       let publishedEvents = currentRoundEvents.map((event) => ({ ...event, published: true }));
-      if (startMode === 'random' || startMode === 'random-with-corporate') {
+      if(startMode==='lesson') {
+        const chapter=lessons[economicSeed?.lesson]?.chapters[round-1];
+        const event=scenarioEvents.find(e=>e.id===chapter?.event);
+        if(!event)throw new Error('분기별 기사를 찾을 수 없습니다.');
+        publishedEvents=[buildRegisteredIssue({event,issueOption:chapter,issueDraft:'',round,now,defaultProbability:DEFAULT_EVENT_PROBABILITY})];
+      } else if (startMode === 'random' || startMode === 'random-with-corporate') {
         publishedEvents = pickRandomRoundIssues({ round, now, count: MAX_EVENTS_PER_ROUND });
         if (startMode === 'random-with-corporate' && corporateRiskEnabled) {
           const corporate = pickRandomCorporateRisk({ assets, round, now: now + 100 });
@@ -10252,7 +10197,8 @@ export function App() {
         depositAnnualRate: getDepositRate(baseRate),
       };
       const pricing = expectedRoundPricing({ assets, events: publishedEvents, alerts: activatedAlerts, baseline, economicSeed });
-      const context = { ...baseline, ...pricing, volatilityMode, economicSeed };
+      const focus=lessonQuestion(economicSeed?.lesson,round,publishedEvents,assets);
+      const context = { ...baseline, ...pricing, volatilityMode, economicSeed, focusId:focus?.asset.id, practice: Boolean(economicSeed?.lesson && round<=2) };
       const openingAssets = repriceForExpectation(assets, pricing.expectedImpact)
         .map((asset, index) => ({ ...asset, openingReferencePrice: assets[index].price }));
       if (remoteRoomId) {
@@ -10310,7 +10256,7 @@ export function App() {
       const pricing = priceRoundScenario({ assets: marketAssets, events: resolvedEvents, alerts, baseline: context, economicSeed });
       const macroMove = { ...pricing.macroMove, startExchangeRate: context.startExchangeRate };
       const correction = expectationCorrection(pricing.totalImpact, context.expectedImpact);
-      const passive = Object.fromEntries(marketAssets.map((asset) => [asset.id, asset.delisted ? 0 : getPassiveMarketMove(asset, context.volatilityMode ?? volatilityMode, random)]));
+      const passive = Object.fromEntries(marketAssets.map((asset) => [asset.id, asset.delisted ? 0 : getPassiveMarketMove(asset, context.volatilityMode ?? volatilityMode, random)*(context.practice ? 0.5 : 1)]));
       const impactBreakdown = Object.fromEntries(marketAssets.map((asset) => [asset.id, {
         direct: correction[asset.id] ?? 0, macro: 0, financial: 0,
         passive: (passive[asset.id] ?? 0) * (1 + (correction[asset.id] ?? 0)),
@@ -10349,10 +10295,20 @@ export function App() {
       const pending = triggerResult.fired.map((id) => scenarioEvents.find((event) => event.id === id)).filter(Boolean).map((event) => ({
         ...event, ...event.issueOptions[Math.floor(random() * event.issueOptions.length)], uniqueId: `${event.id}:${round}:trigger`, triggered: true, outcomeType: 'macroAlert', triggerReason: event.principle,
       }));
+      const focusTopic=lessonQuestion(economicSeed?.lesson,round,pendingEvents,marketAssets);
+      const focus=marketAssets.find(a=>a.id===context.focusId) || focusTopic?.asset;
+      const finish=finalAssets.find(a=>a.id===focus?.id);
+      const prior=beforeDividend.find(a=>a.id===focus?.id);
+      const income=focus?.type==='bond' ? (focus.faceValue??0)*(focus.couponRate??0) : prior && finish ? prior.price-finish.price : 0;
+      const comparison=focus && finish ? lessonResult({...focusTopic,asset:focus},focus.price,finish.price,context.depositAnnualRate,income) : null;
+      if (comparison && !finish.delisted && focusTopic?.asset.id === focus.id) {
+        comparison.alternative = replayLesson({ topic:focusTopic, events:pendingEvents, alerts,
+          assets:marketAssets, context, passive, round, applied:resolvedEvents[0]?.didApply });
+      }
       const result = {
         round, events: resolvedEvents, macroAlerts: alerts, macroMove, delistedAssets, impactBreakdown,
         priceIndex: nextPriceIndex, aggregateReturn, demandPullDelta: 0, demandPullCumulative: 0, inflationBreakdown,
-        pricing: { expectedImpact: context.expectedImpact, actualImpact: pricing.totalImpact, correction, rulesVersion: RULES_VERSION },
+        pricing: { comparison, lesson:economicSeed?.lesson, expectedImpact: context.expectedImpact, actualImpact: pricing.totalImpact, correction, rulesVersion: RULES_VERSION },
       };
       const roundLog = (account) => buildRoundLog({
         round, now: run.now, ...buildAccountPerformanceSnapshot({ ...account, assets: finalAssets, roundResults: bundle?.roundResults ?? roundResults, round,
@@ -10391,7 +10347,7 @@ export function App() {
       }
       pushNews(`${round}라운드 장 마감`, '실제 결과와 기대의 차이를 가격에 반영하고, 모든 계좌의 이자·배당을 정산했습니다.');
       showToast({ title: `${round}라운드 정산 완료`, message: round === totalRounds ? '최종 자기평가를 작성해주세요.' : '투자 결과와 판단 근거를 되짚어보세요.', tone: 'success' });
-      if (round === totalRounds) setFinalResultsOpen(true);
+      if (round === totalRounds && !economicSeed?.lesson) setFinalResultsOpen(true);
     } catch (error) {
       setSyncStatus(`정산을 완료하지 못했습니다: ${error.message}`);
       showToast({ title: '정산이 완료되지 않았습니다.', message: '거래는 잠긴 상태입니다. 연결을 확인하고 장 마감을 다시 눌러주세요. ' + error.message, tone: 'error', duration: 8000 });
@@ -10430,6 +10386,10 @@ export function App() {
   async function handleSubmitReport() {
     if (!gameFinished || !joined || submittedReport || submissionLock.current) return;
     submissionLock.current = true;
+    if (['good','improve','next'].some(k=>!reflection[k]?.trim()) && !window.confirm('비어 있는 후기 항목이 있습니다. 제출 후에는 수정할 수 없습니다. 이대로 제출할까요?')) {
+      submissionLock.current=false;
+      return;
+    }
     setSubmitting(true);
     try {
       let bundle = localArchiveBundle();
@@ -10779,7 +10739,7 @@ export function App() {
         </main>
       ) : null}
       {view === 'host' && hostAuthenticated && (!joined || !supabaseConfigured) && !waitingForTeacherRoom && !teacherRoomError && (!remoteRoomId || unavailableRoomId !== remoteRoomId) ? (
-        <HostView
+        <HostView changeLesson={changeLesson} lessonPending={lessonPending}
           newsFeed={newsFeed}
           marketControls={<>
             {remoteRoomId ? <TeacherDisplayControl key={remoteRoomId} roomId={remoteRoomId} expired={roomExpired} /> : !supabaseConfigured && <section className="city-projector-control" aria-label="교실 앞 화면">
@@ -10908,7 +10868,8 @@ export function App() {
         />
       ) : null}
       {view === 'student' ? (
-        <StudentView
+        <StudentView seed={economicSeed} onForecast={handleForecast}
+          teamIndex={players.filter(p=>p.teamKey===selectedTeamKey).sort((a,b)=>a.studentNumber-b.studentNumber).findIndex(p=>+p.studentNumber===+studentNumber)}
           roomPin={roomPin}
           onRoomPinChange={(value) => {
             setPreviewPlayerCount(0);
@@ -10956,7 +10917,8 @@ export function App() {
           setStudentNumber={setStudentNumber}
           studentPasscode={studentPasscode}
           setStudentPasscode={setStudentPasscode}
-          studentJoinError={studentJoinError}
+          studentJoinError={studentJoinError} joining={joining}
+          joinWait={joinWait} cancelWait={() => joinController.current?.abort()}
           joined={joined}
           onJoin={handleStudentJoin}
           teamAccounts={teamAccounts}

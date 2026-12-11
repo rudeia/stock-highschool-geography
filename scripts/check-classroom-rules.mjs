@@ -1,3 +1,4 @@
+import { lessons, outcomeStory, lessonResult, lessonQuestion, forecastSummary, showStage } from '../src/lib/lessonPlan.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parse } from '@babel/parser';
@@ -10,7 +11,7 @@ for (const node of ast.program.body) {
   if (node.type === 'FunctionDeclaration') declarations.set(node.id.name, node);
   if (node.type === 'VariableDeclaration') for (const declaration of node.declarations) if (declaration.id.type === 'Identifier') declarations.set(declaration.id.name, node);
 }
-const roots = ['resolveRoundScenario', 'priceRoundScenario', 'expectedRoundPricing', 'moveAssetsLocally', 'getPassiveMarketMove', 'buildFinalResultRows', 'buildFinalSubmissionReport'];
+const roots = ['replayLesson','initialTradableAssets','scenarioEvents','resolveRoundScenario', 'priceRoundScenario', 'expectedRoundPricing', 'moveAssetsLocally', 'getPassiveMarketMove', 'buildFinalResultRows', 'buildFinalSubmissionReport'];
 const selected = new Set();
 function walk(value) {
   if (!value || typeof value !== 'object') return;
@@ -20,7 +21,7 @@ function walk(value) {
 function select(name) { const node = declarations.get(name); if (!node || selected.has(node)) return; selected.add(node); walk(node); }
 roots.forEach(select);
 const source = ast.program.body.filter((node) => selected.has(node)).map((node) => generate(node).code).join('\n');
-const engine = Function(...Object.keys(rules), `${source}\nreturn {${roots.join(',')}};`)(...Object.values(rules));
+const engine = Function("lessonResult", ...Object.keys(rules), `${source}\nreturn {${roots.join(',')}};`)(lessonResult, ...Object.values(rules));
 const near = (actual, expected, message) => assert(Math.abs(actual - expected) < 1e-8, `${message}: ${actual} != ${expected}`);
 
 const stock = rules.normalizeAssetPolicy({ id:'test',name:'검증주',type:'stock',size:'large',price:10000,history:[10000],dividendRate:0.04,dividendTier:'stable' });
@@ -140,3 +141,49 @@ assert.deepEqual(summarizeMarketTrades([[...marketLogs, marketLogs[0]]], 1, disp
   { id: 'neo', name: '네오모빌리티', amount: 1325089, count: 4 },
 ]);
 console.log('Market display passed: local and server receipts · gross volume · round filter · duplicate exclusion');
+
+for (const [key,plan] of Object.entries(lessons)){
+  assert.equal(plan.chapters.length,4);
+  for(const [i,c] of plan.chapters.entries()){
+    assert(engine.scenarioEvents.some(e=>e.id===c.event));
+    const topic=lessonQuestion(key,i+1,[{templateId:c.event}],engine.initialTradableAssets);
+    assert.equal(topic.asset.id,c.asset);
+    const event={...engine.scenarioEvents.find(e=>e.id===c.event),templateId:c.event,title:c.title,published:true,probability:0.7};
+    const market=engine.initialTradableAssets.map(a=>{const price=a.priceOptions?.at(-1) ?? a.price ?? 100000;return {...a,price,history:[price]};});
+    const pricing=engine.expectedRoundPricing({assets:market,events:[event],alerts:[],baseline,economicSeed:{}});
+    const prices=rules.repriceForExpectation(market,pricing.expectedImpact).map((asset,j)=>({...asset,openingReferencePrice:market[j].price}));
+    const chosen=lessonQuestion(key,i+1,[event],prices);
+    for (const applied of [true,false]) {
+      const alternate=engine.replayLesson({topic:chosen,events:[event],alerts:[],assets:prices,context:{...baseline,...pricing,economicSeed:{},depositAnnualRate:4.3},passive:{},round:i+1,applied});
+      assert(!!outcomeStory(key,i+1,{title:c.title,result:applied?'실현':'무산'}));
+      assert.equal(alternate.applied,!applied);
+      assert(Number.isInteger(alternate.closing) && Number.isInteger(alternate.gain));
+      if(key==='energy' && !i) assert.equal(alternate.gain,applied?-1138725:452475);
+    }
+  }
+}
+const testTopic={asset:{id:'oilFut',name:'모의 지수'}};
+assert.equal(lessonResult(testTopic,117104,122720,4.3).gain,452475);
+assert.equal(lessonResult(testTopic,117104,104000,4.3).gain,-1138725);
+assert.equal(lessonResult(testTopic,117104,104000,4.3).interest,107500);
+assert.equal(showStage({lesson:'energy',reveal:{round:1,step:3}},2),0);
+assert.equal(forecastSummary([{roundReflections:{1:{forecast:{direction:'상승'}}}}],1,true).votes,null);
+console.log('16 chapters, comparison prices, fees, vote suppression and reveal reset passed');
+
+import { waitForStudentSession } from '../src/lib/studentAdmission.js';
+{
+  let calls=0;
+  const retry = () => { if (++calls < 3) throw { status:429 }; return 'ok'; };
+  const abort = new AbortController();
+  const waits=[];
+  const result=await waitForStudentSession(retry,abort.signal,t=>waits.push(t),async ms=>assert(ms>=120000 && ms<132000));
+  assert.equal(result,'ok');
+  assert.equal(waits.filter(Boolean).length,2);
+  await assert.rejects(waitForStudentSession(()=>{throw new Error('auth disabled');},abort.signal,()=>assert.fail()),/auth disabled/);
+  await assert.rejects(waitForStudentSession(()=>{throw {status:429};},abort.signal,()=>abort.abort()),{name:'AbortError'});
+  const signal=new AbortController().signal;
+  calls=0;
+  await assert.rejects(waitForStudentSession(()=>{calls++;throw {code:'over_request_rate_limit'};},signal,()=>{},async()=>{}),/신규 입장 한도/);
+  assert.equal(calls,13);
+  console.log('Admission: throttle only, cancellation and bounded retries passed');
+}

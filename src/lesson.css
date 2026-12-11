@@ -1,0 +1,38 @@
+.mc-plan{--accent:#076858;display:grid;gap:10px;width:100%;min-width:0;padding:18px;border-radius:16px;border:1px solid #b9dad3;background:#f3fbf8;color:#173d3a;text-align:left;word-break:keep-all;overflow-wrap:anywhere;line-height:1.5}
+.mc-plan h3,.mc-plan p,.mc-plan ol{margin:0;color:inherit}
+.mc-plan h3{font-size:19px;letter-spacing:-.04em;line-height:1.35}
+.mc-plan p,.mc-plan span,.mc-plan li{font-size:14px;color:#345851}
+.mc-plan small,.mc-plan label{font-size:14px;color:#076858;font-weight:750}
+.mc-plan select{width:100%;display:block;color:#193644;background:white;min-height:44px;border-radius:10px;border:1px solid #87b9b1;font-size:16px;padding:8px;margin-top:6px}
+.mc-plan ol{padding-left:23px}.mc-plan summary{cursor:pointer;font-weight:800;color:var(--accent)}
+.mc-director,.mc-student{margin:10px 0}.mc-student{padding:15px;gap:9px}
+.mc-choices{display:flex;flex-wrap:wrap;gap:6px}
+.mc-choices button,.mc-plan .mc-link{border:1px solid #b9cfca;min-height:42px;border-radius:10px;background:white;color:#1c504a;font:inherit;font-weight:750;font-size:14px;cursor:pointer;padding:7px 9px;flex:auto}
+.mc-choices button[aria-pressed=true],.mc-plan button.primary{color:white;background:#076858;border-color:#076858}
+.mc-plan button:disabled{opacity:.55;cursor:default}
+.mc-plan button:focus-visible{outline:3px solid #c67e22;outline-offset:1px}
+.mc-plan .mc-link{border:0;background:none;min-height:32px;padding:4px}
+.mc-quote{display:flex;gap:8px;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid #cee6df;flex-wrap:wrap}
+.mc-board{border-radius:24px;padding:clamp(20px,4vw,58px);background:linear-gradient(115deg,#103337,#124943);color:#f1fffb;display:grid;gap:clamp(12px,1.65vw,24px);word-break:keep-all;overflow-wrap:anywhere;box-shadow:0 10px 30px #112f351a}
+.mc-board .mc-board-top,.mc-board small{color:#aee8d8;font-weight:750;font-size:clamp(15px,1.6vw,22px)}
+.mc-board h2{margin:0;font-size:clamp(26px,3.8vw,58px);color:white;line-height:1.28;letter-spacing:-.055em}
+.mc-board p,.mc-board article{font-size:clamp(17px,2vw,32px);line-height:1.45;color:#effdfa;margin:0}
+.mc-board article{border-top:1px solid #6d9892;padding-top:10px;font-weight:750}.mc-board article b{color:#ffe097}.mc-board article p{font-size:.74em;font-weight:500}
+.mc-compare{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.mc-compare div{background:#ffffff12;padding:18px;border-radius:16px;font-size:clamp(16px,1.75vw,28px)}
+.mc-compare strong{display:block;font-size:clamp(21px,2.6vw,40px);color:#ffe6a8;font-variant-numeric:tabular-nums}
+.mc-votes>div{display:grid;grid-template-columns:5em 1fr 3em;gap:14px;align-items:center;font-size:clamp(16px,2.1vw,32px);margin:10px 0}
+.mc-votes span{background:#ffffff1e;border-radius:12px;height:22px;overflow:hidden}.mc-votes i{display:block;height:100%;background:#ffdb87;border-radius:12px}
+@media(prefers-reduced-motion:no-preference){.mc-board{animation:mc-reveal .38s ease-out}.mc-votes i{transform-origin:left;animation:mc-grow .6s ease-out}@keyframes mc-grow{from{transform:scaleX(0)}}@keyframes mc-reveal{from{transform:translateY(10px);opacity:.3}}}
+@media(max-width:640px){.mc-compare{grid-template-columns:1fr}.mc-compare div{display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between}.mc-choices button{font-size:13px;padding:6px}.mc-director{padding:14px}}
+
+.mc-reason{background:#ddf2ec;padding:12px;border-radius:10px}
+.mc-debate{display:flex;gap:10px;flex-wrap:wrap}
+.mc-debate span,.mc-other{font-size:clamp(16px,1.8vw,30px);font-weight:750;color:#ffe6a8}
+.mc-debate span{padding:10px 16px;border:1px solid #ffd98d80;border-radius:12px}
+@media(min-width:800px){.mc-board{gap:clamp(10px,1.7vh,20px);padding:clamp(24px,3.7vh,48px)}.mc-board h2{font-size:min(3.8vw,6vh)}.mc-compare div{padding:1.65vh}}
+
+.city-student .final-report,.city-student .final-report > *,.city-student .report-summary > *{min-width:0;overflow-wrap:anywhere}
+.city-student .final-report .panel-heading{flex-wrap:wrap;gap:8px}
+.city-student .city-stock-list > button.command{display:block;width:100%;text-align:center;padding:10px;min-height:44px}
+@media(max-width:360px){.city-student .final-report .report-summary{grid-template-columns: minmax(0,1fr)}.city-student .final-report :is(strong,b,span){white-space:normal;overflow-wrap:anywhere}}

@@ -42,19 +42,21 @@ export function buildArchiveRows({ pin, roomMode, totalRounds, phase, reports, r
   for (const report of rankByReturn([...accounts.values()], (account) => account.returnRate)) {
     rows.push(['성과', report.rank, accountLabel(report), report.investedPrincipal, report.totalAsset, report.cash, report.deposit, report.depositInterestEarned, report.investmentAsset, report.returnRate, report.realReturnRate == null ? '' : Number((report.realReturnRate * 100).toFixed(4)), report.realNetWorth == null ? '' : Math.round(report.realNetWorth), holdingsText(report.portfolio)]);
   }
-  rows.push([], ['학생별 최종 후기', '학번', '이름', '계좌', '제출 상태', '제출 시각(한국시간)', '잘한 점', '부족한 점', '다음 계획']);
+  rows.push([], ['학생별 최종 후기', '학번', '이름', '계좌', '제출 상태', '제출 시각(한국시간)', '잘한 점', '부족한 점', '다음 계획', '작성 문항 수']);
   for (const report of students) {
     const status = { student: '학생 제출', 'teacher-close': '교사 마감', draft: '미제출 · 저장된 초안' }[report.submissionMethod];
-    rows.push(['개인 후기', report.studentNumber, report.nickname, accountLabel(report), status, report.submissionMethod === 'draft' ? '' : formatClassTime(report.submittedAt), report.reflection?.good, report.reflection?.improve, report.reflection?.next]);
+    rows.push(['개인 후기', report.studentNumber, report.nickname, accountLabel(report), status, report.submissionMethod === 'draft' ? '' : formatClassTime(report.submittedAt), report.reflection?.good, report.reflection?.improve, report.reflection?.next, ['good','improve','next'].filter(k=>String(report.reflection?.[k]??'').trim()).length]);
   }
-  rows.push([], ['분기별 학습 기록', '분기', '학번', '이름', '계좌', '투자 판단 메모', '체크포인트 질문', '선택한 보기', '서술 응답']);
+  rows.push([], ['분기별 학습 기록', '분기', '학번', '이름', '계좌', '투자 판단 메모', '체크포인트 질문', '선택한 보기', '서술 응답', '개인 역할', '예상 종목', '예상 방향', '근거', '개장 가격', '마감 가격', '실제 방향', '1천만 원 매수 가정 손익', '1천만 원 예금 가정 이자', '뉴스 전 가격', '반대 결말', '반대 결말 가정 매수 손익']);
   for (const report of students) {
     for (let r = 1; r <= totalRounds; r++) {
       const answer = report.roundReflections?.[r] ?? {};
       const objective = Number.isInteger(answer.selected) && (answer.promptVersion ?? 1) === 1
         ? (prompts[r]?.legacyObjective ?? prompts[r]?.objective)
         : prompts[r]?.objective;
-      rows.push(['개인 기록', r, report.studentNumber, report.nickname, accountLabel(report), report.roundNotes?.[r], objective?.question, objective?.options?.[answer.selected], answer.open]);
+      const f=answer.forecast;
+      const result=results.find(item=>Number(item.round)===r)?.pricing?.comparison;
+      rows.push(['개인 기록', r, report.studentNumber, report.nickname, accountLabel(report), report.roundNotes?.[r], objective?.question, objective?.options?.[answer.selected], answer.open, f?.role, f?.name ?? result?.name, f?.direction, f?.reason, result?.opening, result?.closing, result?.direction, result?.gain, result?.interest, result?.reference, result?.alternative ? (result.alternative.applied ? '실현' : '무산') : '', result?.alternative?.gain]);
     }
   }
   rows.push([], ['분기별 계좌 마감', '분기', '계좌', '투입 원금(원)', '총자산(원)', '현금(원)', '예금(원)', '명목 수익률(%)', '실질 수익률(%)', '보유 상품', '학생 주문 건수(매매·예금)', '전체 계좌 기록 건수']);

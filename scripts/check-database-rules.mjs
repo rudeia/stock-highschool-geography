@@ -1,3 +1,4 @@
+import { checkClassSize } from './check-class-size.mjs';
 process.on('uncaughtException', (error) => { console.error(error.message); process.exit(1); });
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
@@ -42,11 +43,15 @@ const teacherRpc=(name,...args)=>asUser(teacher,false,(tx)=>rpc(tx,name,args));
 const studentRpc=(number,name,...args)=>asUser(students[number-1],true,(tx)=>rpc(tx,name,name==='execute_class_order'?[...args,number]:args));
 const J=JSON.stringify;
 let pin=120000;
-async function fixture(mode,rounds){
+async function fixture(mode,rounds,empty=false){
  const room=randomUUID();pin++;
  await db.query("insert into public.rooms(id,pin,owner_user_id,total_rounds,mode) values($1,$2,$3,$4,$5)",[room,String(pin),teacher,rounds,mode]);
  await asUser(teacher,false,tx=>tx.query("insert into public.team_accounts(room_id,team_key,team_name,cash) values($1,'team-1','1모둠',0)",[room]));
  await db.query("insert into public.assets(room_id,asset_key,type,country,name,sector,color,price,history,financials,face_value) values($1,'stock','stock','한국','검증주','기술','#2563eb',10000,array[10000],$2,null),($1,'bond','bond','미국','검증채','채권','#333333',100000,array[100000],$3,100000)",[room,J({_dividendTier:'stable',_dividendRate:0.04,_annualDividendPerShare:400,_couponRate:null}),J({_couponRate:0.012})]);
+ if(empty) {
+   if(mode==='team')await asUser(teacher,false,tx=>tx.query("insert into public.team_accounts(room_id,team_key,team_name,cash) select $1,'team-'||n,n||'모둠',0 from generate_series(2,8) n",[room]));
+   return room;
+ }
  for(let number=1;number<=2;number++){
   await studentRpc(number,'claim_student_seat_verified',String(pin),number,`검증학생${number}`,'192846',`session-${number}`,'team-1');
   await studentRpc(number,'ensure_student_account',room,number);
@@ -66,11 +71,11 @@ async function start(room,round){
  await teacherRpc('start_class_round',room,round,J(context),J(current),'[]','[]');
  await teacherRpc('start_class_round',room,round,J(context),J(current),'[]','[]');
 }
-async function close(room,round,{checkVersion=false}={}){
+async function close(room,round,{checkVersion=false,fresh=false}={}){
  const run=await teacherRpc('begin_class_close',room,round);
  assert.equal(run.closed,false);
  assert.deepEqual(await teacherRpc('begin_class_close',room,round),run,'closing retry seed');
- await assert.rejects(studentRpc(1,'execute_class_order',room,round,randomUUID(),'deposit','',1),/現在|현재/);
+ if (!fresh) await assert.rejects(studentRpc(1,'execute_class_order',room,round,randomUUID(),'deposit','',1),/現在|현재/);
  const rows=await assetsFor(room);const before=rows.map(uiAsset);const after=exDividendAssets(before,round);
  const prices=rows.map(row=>({...row,price:after.find(asset=>asset.id===row.asset_key).price,history:[...row.history,after.find(asset=>asset.id===row.asset_key).price]}));
  const mode=(await db.query('select mode from public.rooms where id=$1',[room])).rows[0].mode;
@@ -207,4 +212,4 @@ assert.equal(privileged.length,10);
 assert(privileged.every(fn=>fn.acl && !/(?:^|[,{])=X\//.test(fn.acl) && fn.proconfig.includes('search_path=\"\"')), 'privileged RPCs have explicit execute grants and empty search_path');
 console.log('PostgreSQL: migrations · RLS · atomic settlement rollback/retry · salaries · coupons/dividends · duplicate orders · team locks · pause/closing passed');
 await checkClassroomDisplay({ db, fixture, start, close, teacherRpc, studentRpc });
-await db.close();
+await checkClassSize({db,fixture,start,close,asUser,rpc,teacherRpc,teacher}); await db.close();

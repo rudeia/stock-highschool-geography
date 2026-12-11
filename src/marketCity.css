@@ -313,3 +313,28 @@ body:has(.market-city-shell, .city-display) { min-width: 0; }
 .city-public-news li strong { font-size: clamp(1.08rem, 1.65vw, 1.5rem); }
 
 .guest-recovery-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+
+/* Shared classroom market: useful from the back of the room as well as at the desk. */
+.city-market-main { display: grid; min-width: 0; gap: 12px; }
+.city-movers .city-muted { margin-block: 0 12px; }
+.city-mover-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.city-mover-tabs button { border: 1px solid var(--city-edge); border-radius: 10px; background: var(--city-card); color: var(--city-ink); padding: 10px; min-height: 44px; font: inherit; font-weight: 700; }
+.city-mover-tabs button[aria-selected="true"] { background: #2448a5; color: #fff; border-color: #2448a5; }
+.city-mover + .city-mover { border-top: 1px solid var(--city-edge); }
+.city-mover summary { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(75px, auto); gap: 8px; align-items: center; padding: 8px 2px; min-height: 44px; cursor: pointer; }
+.city-mover summary > :first-child { overflow-wrap: anywhere; }
+.city-mover summary > :first-child::before { content: '▸'; color: var(--city-subtle); margin-right: .4em; }
+.city-mover[open] summary > :first-child::before { content: '▾'; }
+.city-mover summary > :last-child { justify-self: end; }
+.city-stock-context { padding: 10px; background: var(--city-paper); border-radius: 9px; }
+.city-stock-context :is(p, ul) { margin: .35em 0 .7em; overflow-wrap: anywhere; }
+.city-stock-context ul { padding-left: 1.1em; }
+.city-mover-empty { padding: 8px 0; }
+.city-ranks li::before { content: none; }
+.city-rank-number { text-align: center; color: var(--city-ink); font-weight: 800; border-radius: 6px; background: var(--city-paper); }
+.city-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 8px; }
+.city-move-popup { position: fixed; inset: auto 16px 16px auto; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; max-width: calc(100vw - 32px); z-index: 20; background: var(--city-card); border: 1px solid var(--city-edge); border-radius: 12px; box-shadow: var(--city-lift); }
+.city-move-popup [role="status"] { display: flex; align-items: center; gap: 10px; }
+.city-move-popup-body { max-width: min(65vw, 380px); }
+.city-move-popup-body p { margin: .35em 0 0; overflow-wrap: anywhere; }
+.city-move-popup-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
