@@ -19,3 +19,10 @@ assert(functionSource('commitRemoteClassClose').includes("marketRpc('commit_clas
 assert(functionSource('executeRemoteClassOrder').includes('p_request_id: requestId'));
 assert(!functionSource('upsertRemotePlayer').includes('total_asset:'));
 console.log('재접속 저장 구조 통과: 서버 계좌 생성 · 학습 저장과 금융 상태 분리 · 주문 요청 ID · 원자 정산 RPC');
+
+// Restore both the signed-off classroom snapshot and the older direct shape.
+const adapter = source.slice(source.indexOf('function fromSubmissionRow('), source.indexOf('function toRoundResultRow('));
+const restoreReport = Function('accountPurchasingPower', 'lifetimeDepositInterest', adapter + '\nreturn fromSubmissionRow;')(() => ({}), () => 0);
+const pricing = { comparison: { id: 'oilFut', direction: '하락' } };
+const restored = restoreReport({round_results:[{round:1,macroMove:{pricing}},{round:2,pricing},{round:3}]});
+assert.deepEqual(restored.roundResults.map(r=>r.pricing), [pricing, pricing, null]);

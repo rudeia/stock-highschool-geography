@@ -284,7 +284,14 @@ function fromSubmissionRow(row) {
     roundLogs: row.round_logs ?? [],
     roundNotes: row.round_notes ?? {},
     roundReflections: row.round_reflections ?? {},
-    roundResults: row.round_results ?? [],
+    // The server confirmation keeps the pricing snapshot in macroMove. Older
+    // reports and teacher-created archives already place it at the top level.
+    roundResults: (row.round_results ?? []).map(result => ({
+      ...result,
+      pricing: result.pricing ?? result.macroMove?.pricing ?? null,
+      impactBreakdown: result.impactBreakdown ?? result.macroMove?.impactBreakdown ?? null,
+      inflationBreakdown: result.inflationBreakdown ?? result.macroMove?.inflationBreakdown ?? null,
+    })),
     priceIndex: Number(row.price_index ?? 1),
     demandPullCumulative: Number(row.demand_pull_cumulative ?? 0),
     reflection: row.reflection ?? {},
