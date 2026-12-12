@@ -7951,15 +7951,15 @@ function StudentView({
                 {activeTeam?.bankrupt
                   ? '2라운드 연속 잔고 문제가 발생해 거래가 중단되었습니다.'
                   : activeTeam?.tradeHolder
-                    ? `${activeTeam.tradeHolder} 학생이 거래권을 가지고 있습니다.`
-                    : '거래권을 잡은 학생만 한 번 거래할 수 있습니다.'}
+                    ? `${activeTeam.tradeHolder} 학생이 거래권을 가지고 있습니다. 거래하거나 60초가 지나면 자동으로 반납됩니다.`
+                    : '거래권을 잡으면 60초 안에 한 번 거래할 수 있습니다.'}
               </p>
             </div>
             <div className="team-trade-actions">
               <button className="command primary" type="button" onClick={onClaimTeamTrade} disabled={!gameStarted || isPaused || phase === 'closing' || tradePending || gameFinished || activeTeam?.bankrupt || teamTradeAllowed || Boolean(activeTeam?.tradeHolder)}>
                 거래권 잡기
               </button>
-              <button className="command secondary" type="button" onClick={onReleaseTeamTrade} disabled={!teamTradeAllowed}>
+              <button className="command secondary" type="button" onClick={onReleaseTeamTrade} disabled={tradePending || !teamTradeAllowed}>
                 반납
               </button>
             </div>
@@ -8680,6 +8680,18 @@ export function App() {
   const activeTeam = cleanTeamTradeLock(teamAccounts.find((team) => team.key === selectedTeamKey) ?? teamAccounts[0]);
   const studentNameLabel = getStudentDisplayName(studentNumber, nickname.trim());
   const teamTradeAllowed = teamMode ? isTeamTradeLockActive(activeTeam, studentNameLabel) : true;
+
+  // Expiry alone does not change the account version. Wake up the student
+  // screen even when every poll since the claim returned "unchanged".
+  const tradeExpiry = joined && teamMode ? activeTeam.tradeHolderExpiresAt : null;
+  useEffect(() => {
+    if (!tradeExpiry) return undefined;
+    const timer = window.setTimeout(() => {
+      setTeamAccounts((teams) => teams.map(cleanTeamTradeLock));
+    }, Math.max(0, tradeExpiry - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [tradeExpiry]);
+
   const teamParticipantRows = teamMode ? getTeamParticipantRows(teamAccounts, assets, players, gameStarted, round, phase) : [];
   const displayedPlayers = teamMode ? teamParticipantRows : players;
   const { playerCount, roomFull } = getRoomCapacityState({
