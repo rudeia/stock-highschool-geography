@@ -55,8 +55,6 @@ import { guestTeacherRoute, supabaseConfigured } from './lib/supabaseClient.js';
 import { GuestRecoveryControl, GuestTeacherGate } from './GuestTeacher.jsx';
 import { isEasterEggTeacherId } from './lib/teacherLoginIdentity.js';
 import {
-  anonymousSessionErrorMessage,
-  ensureAnonymousStudentSession,
 
   getCurrentAuthSession,
   getTeacherDisplayName,
@@ -76,7 +74,7 @@ import {
 
   insertMissingSubmissions,
   fetchRemoteSubmissions,
-  fetchRemoteRoomById,
+  fetchRemoteRoomById, isSeatRoom, readSeatRoom,
   fetchRemoteRoomPreviewByPin,
   groupEventsByRound,
   insertRemoteIssue,
@@ -7875,8 +7873,8 @@ function StudentView({
             </div>
           ) : null}
           {joinWait && <div className="mc-plan">
-            <strong role="status">같은 네트워크에서 입장이 몰렸어요.</strong>
-            <p>입력한 내용은 유지됩니다. 이 화면을 열어 두면 {new Date(joinWait).toLocaleTimeString('ko-KR')}에 다시 시도해요. 순서에 따라 20분 이상 걸릴 수 있어요.</p>
+            <strong role="status">입장 요청을 다시 확인하고 있어요.</strong>
+            <p>입력한 내용은 유지됩니다. 이 화면을 열어 두면 {new Date(joinWait).toLocaleTimeString('ko-KR')}에 다시 시도해요.</p>
             <button type="button" className="command secondary" onClick={cancelWait}>대기 취소하고 수정</button>
           </div>}
           {studentJoinError ? <p className="auth-error">{studentJoinError}</p> : null}
@@ -9030,6 +9028,15 @@ export function App() {
   const refreshRemoteRoom = useCallback(async (roomId = remoteRoomId, signal) => {
     if (!supabaseConfigured || !roomId) return;
     const version = ++remoteRefreshVersion.current;
+    if (isSeatRoom(roomId)) {
+      const snapshot = await readSeatRoom(roomId, signal, true);
+      if (snapshot?.unchanged || signal?.aborted || version !== remoteRefreshVersion.current) return;
+      setUnavailableRoomId(snapshot ? null : roomId);
+      if (!snapshot) return;
+      applyRemoteRoomBundle(snapshot);
+      setSubmissions(snapshot.submissions);
+      return;
+    }
     const [bundle, remoteSubmissions] = await Promise.all([
       fetchRemoteRoomById(roomId, signal),
       fetchRemoteSubmissions(roomId, signal),
@@ -9055,7 +9062,7 @@ export function App() {
   }, [expiresAt]);
 
   useEffect(() => {
-    if (!studentEntryAllowed || !supabaseConfigured || !/^[0-9]{6}$/.test(roomPin)) return undefined;
+    if (joined || !studentEntryAllowed || !supabaseConfigured || !/^[0-9]{6}$/.test(roomPin)) return undefined;
     let cancelled = false;
 
     fetchRemoteRoomPreviewByPin(roomPin)
@@ -9075,7 +9082,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [applyRemoteRoomBundle, roomPin, studentEntryAllowed]);
+  }, [applyRemoteRoomBundle, joined, roomPin, studentEntryAllowed]);
 
   useEffect(() => {
     if (!supabaseConfigured || !remoteRoomId) return undefined;
@@ -9108,10 +9115,11 @@ export function App() {
     function schedule() {
       if (timer === null) timer = window.setTimeout(sync, 200);
     }
-    const unsubscribe = subscribeRemoteRoom(remoteRoomId, schedule);
-    const interval = (hostAuthenticated ? 10000 : 15000) + Math.floor(Math.random() * 3000);
+    const seatSession = isSeatRoom(remoteRoomId);
+    const unsubscribe = seatSession ? () => {} : subscribeRemoteRoom(remoteRoomId, schedule);
+    const interval = seatSession ? 1800 + Math.floor(Math.random() * 500) : (hostAuthenticated ? 10000 : 15000) + Math.floor(Math.random() * 3000);
     const watchdog = window.setInterval(() => {
-      if (Date.now() - lastUpdate >= interval) schedule();
+      if (seatSession || Date.now() - lastUpdate >= interval) schedule();
     }, interval);
     window.addEventListener('online', schedule);
     document.addEventListener('visibilitychange', schedule);
@@ -9682,7 +9690,6 @@ export function App() {
     joinController.current = controller;
     const { signal } = controller;
     try {
-      let studentAuthUser = null;
       setJoining(true);
       setStudentJoinError('');
       let joinRoomId = remoteRoomId;
@@ -9698,7 +9705,6 @@ export function App() {
           setStudentJoinError('해당 PIN의 수업 방을 찾을 수 없습니다. 교사에게 PIN을 확인하세요.');
           return;
         }
-        studentAuthUser = await waitForStudentSession(ensureAnonymousStudentSession, signal, setJoinWait);
         signal.throwIfAborted();
         joinRoomId = latestBundle.room.id;
         joinPlayers = latestBundle.players ?? [];
@@ -9731,7 +9737,7 @@ export function App() {
         id: existingPlayer?.id ?? `local-${parsedNumber}`,
         name: resolvedName,
         studentNumber: parsedNumber,
-        authUserId: studentAuthUser?.id ?? '',
+        authUserId: '',
         passcodeHash,
         sessionToken: nextSessionToken,
         lastSeenAt: Date.now(),
@@ -9743,17 +9749,20 @@ export function App() {
         holdings: [],
       };
 
+      if (joinRoomId) storeStudentSessionToken(roomPin, parsedNumber, nextSessionToken);
       const savedPlayer = joinRoomId
-        ? await registerRemotePlayer(roomPin, nextPlayer, normalizedPasscode)
+        ? await waitForStudentSession(() => registerRemotePlayer(roomPin, nextPlayer, normalizedPasscode, signal), signal, setJoinWait)
         : null;
       const playerToStore = savedPlayer ?? nextPlayer;
       const resolvedSessionToken = playerToStore.sessionToken || nextSessionToken;
       let remoteSavedState;
       if (joinRoomId && savedPlayer) {
-        storeStudentSessionToken(roomPin, parsedNumber, resolvedSessionToken);
-        const fullBundle = await fetchRemoteRoomById(joinRoomId);
+        const fullBundle = await fetchRemoteRoomById(joinRoomId, signal);
+        signal.throwIfAborted();
         if (!fullBundle) throw new Error('수업 방을 불러오지 못했습니다. 같은 번호로 다시 입장하세요.');
         applyRemoteRoomBundle(fullBundle);
+        setSubmissions(fullBundle.submissions);
+        playerToStore.teamIndex = fullBundle.players[0]?.teamIndex;
         remoteSavedState = fullBundle.studentStates.find(state => Number(state.studentNumber) === parsedNumber);
         if (!remoteSavedState) throw new Error('계좌를 불러오지 못했어요. 같은 번호로 다시 입장하세요.');
       }
@@ -9775,7 +9784,7 @@ export function App() {
         playerToStore,
       ].sort((a, b) => Number(a.studentNumber ?? 99) - Number(b.studentNumber ?? 99)));
       setStudentPasscodeHash(passcodeHash);
-      setStudentAuthUserId(playerToStore.authUserId || studentAuthUser?.id || '');
+      setStudentAuthUserId(playerToStore.authUserId || '');
       setStudentSessionToken(resolvedSessionToken);
       storeStudentSessionToken(roomPin, parsedNumber, resolvedSessionToken);
       setStudentNumber(String(parsedNumber));
@@ -9791,11 +9800,13 @@ export function App() {
         setInitialCapitalGranted(true);
       }
       setStudentJoinError('');
-      lastLearningWrite.current = null;
+      lastLearningWrite.current = remoteSavedState && joinRoomId
+        ? JSON.stringify([joinRoomId, String(parsedNumber), remoteSavedState.roundNotes ?? {}, remoteSavedState.roundReflections ?? {},
+          {good:'',improve:'',next:'',...(remoteSavedState.reflection ?? {})}]) : null;
       setStudentPasscode('');
       setJoined(true);
     } catch (error) {
-      if (!signal.aborted) setStudentJoinError(anonymousSessionErrorMessage(error));
+      if (!signal.aborted) setStudentJoinError(error.message || '입장 확인에 실패했습니다. 같은 번호로 다시 시도하세요.');
     } finally {
       joinController.current = null;
       setJoinWait(null);
@@ -10869,7 +10880,7 @@ export function App() {
       ) : null}
       {view === 'student' ? (
         <StudentView seed={economicSeed} onForecast={handleForecast}
-          teamIndex={players.filter(p=>p.teamKey===selectedTeamKey).sort((a,b)=>a.studentNumber-b.studentNumber).findIndex(p=>+p.studentNumber===+studentNumber)}
+          teamIndex={players.find(p=>+p.studentNumber===+studentNumber)?.teamIndex ?? players.filter(p=>p.teamKey===selectedTeamKey).sort((a,b)=>a.studentNumber-b.studentNumber).findIndex(p=>+p.studentNumber===+studentNumber)}
           roomPin={roomPin}
           onRoomPinChange={(value) => {
             setPreviewPlayerCount(0);

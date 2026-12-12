@@ -1,16 +1,17 @@
-// Only retry the anonymous sign-in, never the seat claim or an order.
-export async function waitForStudentSession(signIn, signal, onWait, sleep = delay) {
+// Replay only a throttled or timed-out seat request with the same device ID.
+// Invalid passwords and trade requests must never be retried here.
+export async function waitForStudentSession(enter, signal, onWait, sleep = delay) {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
-      const user = await signIn();
+      const player = await enter();
       signal.throwIfAborted();
-      return user;
+      return player;
     } catch (error) {
       signal.throwIfAborted();
-      if (error.status !== 429 && error.code !== 'over_request_rate_limit') throw error;
-      if (attempt >= 12) throw new Error('네트워크의 신규 입장 한도가 아직 가득 찼어요. 교사에게 알려 주세요. 입력한 내용으로 다시 시도할 수 있습니다.', { cause: error });
-      const ms = 120000 + Math.floor(Math.random() * 12000);
+      if (error.status !== 429 && !['57014','55P03'].includes(error.code)) throw error;
+      if (attempt >= 3) throw new Error('입장 요청이 몰리고 있어요. 입력한 내용으로 잠시 후 다시 시도하세요.', { cause: error });
+      const ms = 1500 * (2 ** attempt) + Math.floor(Math.random() * 1500);
       onWait(Date.now() + ms);
       await sleep(ms, signal);
       onWait(null);

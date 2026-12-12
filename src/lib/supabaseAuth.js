@@ -85,17 +85,6 @@ export function anonymousSessionErrorMessage(error) {
   return error.message;
 }
 
-export async function ensureAnonymousStudentSession() {
-  if (!supabaseConfigured) return null;
-  const currentSession = await getSession();
-  if (currentSession?.user?.is_anonymous) return currentSession.user;
-  if (currentSession) await signOutCurrentSession();
-
-  const { data, error } = await supabase.auth.signInAnonymously();
-  if (error) throw error;
-  return data.user ?? null;
-}
-
 export function getTeacherDisplayName(user) {
   return user?.user_metadata?.display_name?.trim()
     || user?.email?.split('@')[0]

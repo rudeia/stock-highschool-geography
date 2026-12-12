@@ -176,14 +176,14 @@ import { waitForStudentSession } from '../src/lib/studentAdmission.js';
   const retry = () => { if (++calls < 3) throw { status:429 }; return 'ok'; };
   const abort = new AbortController();
   const waits=[];
-  const result=await waitForStudentSession(retry,abort.signal,t=>waits.push(t),async ms=>assert(ms>=120000 && ms<132000));
+  const result=await waitForStudentSession(retry,abort.signal,t=>waits.push(t),async ms=>assert(ms>=1500 && ms<4500));
   assert.equal(result,'ok');
   assert.equal(waits.filter(Boolean).length,2);
   await assert.rejects(waitForStudentSession(()=>{throw new Error('auth disabled');},abort.signal,()=>assert.fail()),/auth disabled/);
   await assert.rejects(waitForStudentSession(()=>{throw {status:429};},abort.signal,()=>abort.abort()),{name:'AbortError'});
   const signal=new AbortController().signal;
   calls=0;
-  await assert.rejects(waitForStudentSession(()=>{calls++;throw {code:'over_request_rate_limit'};},signal,()=>{},async()=>{}),/신규 입장 한도/);
-  assert.equal(calls,13);
+  await assert.rejects(waitForStudentSession(()=>{calls++;throw {code:'57014'};},signal,()=>{},async()=>{}),/입장 요청/);
+  assert.equal(calls,4);
   console.log('Admission: throttle only, cancellation and bounded retries passed');
 }

@@ -1,3 +1,4 @@
+import { checkSeats } from './check-seats.mjs';
 import { checkClassSize } from './check-class-size.mjs';
 process.on('uncaughtException', (error) => { console.error(error.message); process.exit(1); });
 import assert from 'node:assert/strict';
@@ -212,4 +213,5 @@ assert.equal(privileged.length,10);
 assert(privileged.every(fn=>fn.acl && !/(?:^|[,{])=X\//.test(fn.acl) && fn.proconfig.includes('search_path=\"\"')), 'privileged RPCs have explicit execute grants and empty search_path');
 console.log('PostgreSQL: migrations · RLS · atomic settlement rollback/retry · salaries · coupons/dividends · duplicate orders · team locks · pause/closing passed');
 await checkClassroomDisplay({ db, fixture, start, close, teacherRpc, studentRpc });
-await checkClassSize({db,fixture,start,close,asUser,rpc,teacherRpc,teacher}); await db.close();
+await checkClassSize({db,fixture,start,close,asUser,rpc,teacherRpc,teacher}); await checkSeats({db,fixture,start,close,rpc,teacherRpc,studentRpc});
+await db.close();

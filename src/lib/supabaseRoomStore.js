@@ -1,5 +1,5 @@
 import { accountPurchasingPower, lifetimeDepositInterest, normalizeAssetPolicy } from './marketRules.js';
-import { guestTeacherRoute, supabase, supabaseConfigured } from './supabaseClient.js';
+import { guestTeacherRoute, supabase, seatClient, supabaseConfigured } from './supabaseClient.js';
 
 const SAFE_PLAYER_COLUMNS = [
   'id', 'room_id', 'user_id', 'nickname', 'student_number', 'team_key', 'cash', 'deposit',
@@ -135,6 +135,7 @@ function fromEventRow(row) {
 
 function fromPlayerRow(row) {
   return {
+    teamIndex: row.team_index,
     id: row.id,
     authUserId: row.user_id ?? '',
     name: row.nickname,
@@ -418,7 +419,7 @@ export async function createRemoteRoom({ pin, now, hostId = '교사', ownerUserI
 
 export async function fetchRemoteRoomPreviewByPin(pin) {
   if (!supabaseConfigured || !/^[0-9]{6}$/.test(pin)) return null;
-  const { data, error } = await supabase.rpc('lookup_classroom_by_pin', { p_pin: pin });
+  const { data, error } = await seatClient.rpc('lookup_classroom_by_pin', { p_pin: pin });
   if (error) throw error;
   if (!data) return null;
   return {
@@ -459,6 +460,7 @@ export async function setRemoteMarketOption(roomId, key, value) {
 }
 
 export async function fetchRemoteRoomById(roomId, signal) {
+  if (isSeatRoom(roomId)) return readSeatRoom(roomId, signal);
   if (!supabaseConfigured || !roomId) return null;
   return fetchRoomBundle(supabase.from('rooms').select('*').eq('id', roomId), signal);
 }
@@ -533,23 +535,58 @@ export async function deleteRemoteRoundDraftIssues(roomId, round) {
   return true;
 }
 
-export async function registerRemotePlayer(roomPin, player, passcode) {
-  if (!supabaseConfigured || !roomPin || !player?.studentNumber || !player?.name) return null;
-  const { data, error } = await supabase.rpc('claim_student_seat_verified', {
-    p_room_pin: roomPin,
-    p_student_number: Number(player.studentNumber),
-    p_nickname: player.name,
-    p_passcode: passcode,
-    p_session_token: player.sessionToken ?? '',
-    p_team_key: player.teamKey ?? '',
-  });
+// Keep the bearer capability in this tab's memory only. The device token
+// stored by the UI is only for reconnect detection, never for authorisation.
+let seat = null;
+export function isSeatRoom(id) { return Boolean(seat && seat.id === id); }
+
+async function seatRequest(room, op, data = {}, signal) {
+  if (!isSeatRoom(room)) throw new Error('수업 방에 다시 입장하세요.');
+  const current = seat;
+  const { data: value, error } = await withSignal(seatClient.rpc('classroom_student', {
+    p_room: room, p_ticket: current.ticket, p_op: op, p_data: data,
+  }), signal);
   if (error) throw error;
+  if (seat !== current) throw new Error('접속 기기가 변경되었습니다.');
+  if (!value && op !== 'read') throw new Error('만료된 수업 방입니다.');
+  return value;
+}
+
+export async function readSeatRoom(id, signal, checkRevision = false) {
+  const raw = await seatRequest(id, 'read', checkRevision ? { revision: seat.revision } : {}, signal);
+  if (!raw || raw.unchanged) return raw;
+  if (checkRevision && !signal?.aborted) seat.revision = raw.revision;
+  return {
+    room: raw.room, players: [fromPlayerRow(raw.player)], studentStates: [fromStudentStateRow(raw.state)],
+    teams: raw.team ? [fromTeamRow(raw.team)] : [], assets: (raw.assets || []).map(fromAssetRow),
+    events: (raw.events || []).map(fromEventRow), roundResults: (raw.results || []).map(fromRoundResultRow),
+    submissions: raw.submission ? [fromSubmissionRow(raw.submission)] : [],
+  };
+}
+
+export async function registerRemotePlayer(roomPin, player, passcode, signal) {
+  if (!supabaseConfigured || !roomPin || !player?.studentNumber || !player?.name) return null;
+  const { data, error, status } = await withSignal(seatClient.rpc('enter_classroom', {
+    p_room_pin: roomPin, p_student_number: Number(player.studentNumber), p_nickname: player.name,
+    p_passcode: passcode, p_session_token: player.sessionToken, p_team_key: player.teamKey ?? '',
+  }), signal);
+  if (error) throw Object.assign(error, { status });
+  signal?.throwIfAborted();
   if (data?.join_error) throw new Error(data.join_error);
-  await marketRpc('ensure_student_account', { p_room_id: data.room_id, p_student_number: Number(player.studentNumber) });
-  return fromPlayerRow(data);
+  if (!data?.ticket || !data.player?.room_id) throw new Error('입장 확인에 실패했습니다. 다시 시도하세요.');
+  seat = { id: data.player.room_id, ticket: data.ticket, heartbeat: Date.now(), revision: '' };
+  return fromPlayerRow(data.player);
 }
 
 export async function upsertRemotePlayer(roomId, player) {
+  if (isSeatRoom(roomId)) {
+    if (Date.now() - (seat.heartbeat ?? 0) < 15000) return player;
+    const current = seat;
+    current.heartbeat = Date.now();
+    try { await seatRequest(roomId, 'heartbeat'); }
+    catch (error) { current.heartbeat = 0; throw error; }
+    return player;
+  }
   if (!supabaseConfigured || !roomId || !player?.studentNumber) return null;
   const { data, error } = await supabase
     .from('players')
@@ -615,6 +652,16 @@ export async function fetchRemoteStudentState(roomId, studentNumber) {
 }
 
 export async function upsertRemoteStudentState(roomId, state) {
+  if (isSeatRoom(roomId)) {
+    const payload = { round_notes: state.roundNotes ?? {}, round_reflections: state.roundReflections ?? {}, reflection: state.reflection ?? {} };
+    const current = seat;
+    const save = () => {
+      if (seat !== current) throw new Error('다시 입장하세요.');
+      return seatRequest(roomId, 'save', payload).then(fromStudentStateRow);
+    };
+    current.pending = (current.pending || Promise.resolve()).then(save, save);
+    return current.pending;
+  }
   if (!supabaseConfigured || !roomId || !state?.studentNumber) return null;
   // Financial fields are written only by order/settlement RPCs. An old browser
   // snapshot must never overwrite a coupon, dividend, salary or completed trade.
@@ -682,6 +729,10 @@ export async function insertMissingSubmissions(roomId, reports) {
 }
 
 export async function upsertRemoteSubmission(roomId, report) {
+  if (isSeatRoom(roomId)) {
+    const { round_notes, round_reflections, reflection, investor_type } = toSubmissionRow(roomId, report);
+    return fromSubmissionRow(await seatRequest(roomId, 'submit', { round_notes, round_reflections, reflection, investor_type }));
+  }
   await insertMissingSubmissions(roomId, [report]);
   const { data, error } = await supabase.from('final_submissions').select('*')
     .eq('room_id', roomId).eq('nickname', report.nickname).single();
@@ -760,7 +811,9 @@ export async function commitRemoteClassClose(roomId, { round, assets, events, st
 }
 
 export async function executeRemoteClassOrder(roomId, { round, action, assetId = '', amount = 0, requestId, studentNumber }) {
-  const response = await marketRpc('execute_class_order', {
+  const response = isSeatRoom(roomId)
+    ? await seatRequest(roomId, 'order', { round, action, assetId, amount: Math.floor(amount), requestId })
+    : await marketRpc('execute_class_order', {
     p_room_id: roomId, p_round: round, p_request_id: requestId,
     p_action: action, p_asset_key: assetId, p_amount: Math.floor(amount), p_student_number: Number(studentNumber),
   });

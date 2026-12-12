@@ -13,7 +13,8 @@ assert(learningSave.includes('.update({'));
 for (const field of ['cash:', 'deposit:', 'portfolio:', 'salary_paid_rounds:', 'trade_logs:', 'last_settled_round:']) {
   assert(!learningSave.includes(field), `A browser save must not overwrite server finances: ${field}`);
 }
-assert(functionSource('registerRemotePlayer').includes("marketRpc('ensure_student_account'"));
+assert(functionSource('registerRemotePlayer').includes("rpc('enter_classroom'"));
+assert(functionSource('executeRemoteClassOrder').includes("seatRequest(roomId, 'order'"));
 assert(functionSource('commitRemoteClassClose').includes("marketRpc('commit_class_close'"));
 assert(functionSource('executeRemoteClassOrder').includes('p_request_id: requestId'));
 assert(!functionSource('upsertRemotePlayer').includes('total_asset:'));

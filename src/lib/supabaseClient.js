@@ -28,3 +28,9 @@ export const supabase = supabaseConfigured
         getSession: async () => ({ data: { session: null }, error: null }),
       },
     };
+
+// This transport uses only the public project key. A teacher's session in another tab
+// must not be signed out or forwarded when the student opens a QR link.
+export const seatClient = supabaseConfigured ? createClient(supabaseUrl, supabasePublishableKey, {
+  auth: { storageKey: 'market-class-seat', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+}) : null;
