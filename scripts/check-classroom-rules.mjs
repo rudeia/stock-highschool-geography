@@ -202,3 +202,11 @@ import { studentEntry, studentUrl } from '../src/lib/studentEntry.js';
   assert.equal(studentEntry(new URL(home+'/?view=display#pin=001234')).fromQr,false);
   console.log('QR entry: versioned cache path, fragment PIN and original links passed');
 }
+
+import { roleFor } from '../src/lib/lessonPlan.js';
+{
+  const jobs = Array.from({ length: 4 }, (_, q) =>
+    Array.from({ length: 5 }, (_, student) => roleFor(student, q + 1)));
+  for (const round of jobs) assert.equal(new Set(round).size, 5);
+  for (let seat = 0; seat < 5; seat++) assert.equal(new Set(jobs.map(row => row[seat])).size, 4);
+}

@@ -44,7 +44,14 @@ export const lessons = {
 
 export const directions = ['상승', '하락', '보합', '판단 보류'];
 export const roles = ['경제 지표 확인', '산업 영향 분석', '손실 위험 점검', '모둠 주문 정리'];
-export const roleFor = (index, round) => roles[(Number(index) + round - 1) % roles.length];
+// Preserve the four core roles in smaller groups. Extra members rotate
+// discussion tasks without taking the same job as the first four.
+const discussionRoles = ['뉴스 근거 발표', '다른 투자안 비교', '모둠 의견 종합', '다음 분기 질문 정리'];
+export function roleFor(index, round) {
+  const seat = Math.max(0, Number(index) || 0);
+  const jobs = seat < roles.length ? roles : discussionRoles;
+  return jobs[(seat + Number(round) - 1) % jobs.length];
+}
 export const stages = ['우리 반 예상', '사건 결과', '가격 공개', '시장 전체'];
 export function showStage(seed, round) {
   const reveal = seed?.reveal;

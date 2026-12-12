@@ -1,31 +1,40 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
-// Keep the QR page static and independent of room data. The module stays
-// external so the existing script-src 'self' protection remains intact.
+// A class scans together. Bundle the student screen as a single cacheable
+// response, with no per-room state. Leave the normal desktop entry split.
 export default defineConfig({
   plugins: [{
     name: 'classroom-qr-document',
     apply: 'build',
     enforce: 'post',
-    writeBundle({dir}) {
-      const html = readFileSync(resolve(dir, 'index.html'), 'utf8');
-      let styles = 0;
+    writeBundle({ dir }) {
+      const read = file => readFileSync(resolve(dir, file), 'utf8');
+      const html = read('index.html');
+      const entry = html.match(/<script type="module"[^>]* src="\/(assets\/index-[\w-]+\.js)"[^>]*><\/script>/);
+      if (!entry) throw new Error('Missing QR entry module');
+      const script = read(entry[1]).replace(/\r\n?/g, '\n');
+      if (/<\/script|<!--/i.test(script)) throw new Error('Unsafe HTML sequence in QR module');
+      const hash = createHash('sha256').update(script).digest('base64');
       const qr = html.replace(/<link rel="stylesheet"[^>]* href="\/(assets\/[\w.-]+\.css)"[^>]*>/g, (_, file) => {
-        const css = readFileSync(resolve(dir, file), 'utf8');
-        if (/<\/style/i.test(css)) throw new Error('Unexpected style tag in student stylesheet');
-        styles++;
+        const css = read(file).replace(/\/(assets\/[\w.-]+\.webp)/g, (_, path) =>
+          'data:image/webp;base64,' + readFileSync(resolve(dir, path)).toString('base64'));
+        if (/<\/style/i.test(css)) throw new Error('Unexpected style tag in QR stylesheet');
         return '<style>' + css + '</style>';
-      }).replace('<div id="root"></div>', `<div id="root">
+      }).replace(entry[0], () =>
+        `<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-${hash}'">\n` +
+        `<script type="module">${script}</script>`
+      ).replace('<div id="root"></div>', `<div id="root">
         <main class="auth-screen"><section class="auth-card">
           <h1>학생 입장</h1>
           <p role="status">수업 화면을 불러오고 있어요. 잠시 기다려 주세요.</p>
           <p>연결이 오래 걸리면 교실 화면의 PIN을 확인하고 <a href="/">첫 화면에서 입장</a>하세요.</p>
         </section></main>
       </div>`);
-      if (!styles || !qr.includes('src="/assets/index-') || qr.includes('rel="stylesheet"')) {
-        throw new Error('QR document must use the current entry module and bundled styles');
+      if (!qr.includes('<style>') || /<link rel="stylesheet"|<script [^>]*src=|url\(["']?\/assets\//.test(qr)) {
+        throw new Error('Student entry must render without external scripts, styles or art');
       }
       writeFileSync(resolve(dir, 'join.html'), qr);
     },
