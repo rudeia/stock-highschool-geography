@@ -7699,7 +7699,7 @@ function StudentView({
   roundReflections,
   onRoundReflectionChange,
   macroTimeline,
-  studentSaveStatus,
+  studentSaveStatus, studentConnectionMessage,
 }) {
   // Week 4 §3.5 사전 작업 — 정보보드/거래보드 탭 분리 (localStorage에 마지막 선택 탭 저장)
   const [activeTab, setActiveTab] = useState(() => {
@@ -7902,6 +7902,7 @@ function StudentView({
           <div className="pin-badge">{roomPin}</div>
         </header>
 
+        {studentConnectionMessage && <p className="student-save-status error" role="status">{studentConnectionMessage}</p>}
         {holdingReveal ? <section className="mc-plan mc-student">
           <small>{round}분기 · 장 마감</small>
           <h3>{revealStep===0?'우리 반은 어떻게 예상했을까요?':'사건 결과가 발표됐어요'}</h3>
@@ -8611,6 +8612,7 @@ export function App() {
   const [remoteRoomId, setRemoteRoomId] = useState(null);
   const [unavailableRoomId, setUnavailableRoomId] = useState(null);
   const [syncStatus, setSyncStatus] = useState(supabaseConfigured ? '실시간 수업 연결 준비 중' : '로컬 연습 모드');
+  const [studentConnectionMessage, setStudentConnectionMessage] = useState('');
   const [studentSaveStatus, setStudentSaveStatus] = useState(() => ({
     status: supabaseConfigured ? 'idle' : 'local',
     message: supabaseConfigured ? '계좌 저장 준비 중' : '이 기기에서만 연습 기록을 유지합니다.',
@@ -9072,7 +9074,6 @@ export function App() {
           setStudentJoinError('해당 PIN의 수업 방을 찾을 수 없습니다. 교사에게 PIN을 확인하세요.');
           return;
         }
-        setStudentJoinError('');
         applyRemoteRoomBundle(bundle);
       })
       .catch((error) => {
@@ -9094,6 +9095,10 @@ export function App() {
     let timer = null;
     let lastUpdate = 0;
     let request;
+    const seatSession = isSeatRoom(remoteRoomId);
+    function disconnected() {
+      if (active && seatSession) setStudentConnectionMessage('수업 연결이 끊겼어요. 이 화면을 그대로 두세요. 연결이 돌아오면 자동으로 이어집니다.');
+    }
     async function sync() {
       timer = null;
       if (!active || document.hidden || !navigator.onLine) return;
@@ -9104,7 +9109,18 @@ export function App() {
       try {
         await refreshRemoteRoom(remoteRoomId, request.signal);
         lastUpdate = Date.now();
+        if (active && seatSession) setStudentConnectionMessage('');
       } catch (error) {
+        if (active && seatSession && error.code === '42501') {
+          // A verified re-entry in a second tab rotated this tab's key.
+          setJoined(false);
+          setStudentSessionToken('');
+          setRemoteRoomId(null);
+          setStudentConnectionMessage('');
+          setStudentJoinError('다른 화면에서 같은 좌석으로 입장했습니다. 이 화면을 쓰려면 다시 입장하세요.');
+          return;
+        }
+        disconnected();
         if (active) setSyncStatus(`수업 연결을 다시 시도합니다. ${error.message}`);
       } finally {
         window.clearTimeout(deadline);
@@ -9115,12 +9131,12 @@ export function App() {
     function schedule() {
       if (timer === null) timer = window.setTimeout(sync, 200);
     }
-    const seatSession = isSeatRoom(remoteRoomId);
     const unsubscribe = seatSession ? () => {} : subscribeRemoteRoom(remoteRoomId, schedule);
     const interval = seatSession ? 1800 + Math.floor(Math.random() * 500) : (hostAuthenticated ? 10000 : 15000) + Math.floor(Math.random() * 3000);
     const watchdog = window.setInterval(() => {
       if (seatSession || Date.now() - lastUpdate >= interval) schedule();
     }, interval);
+    window.addEventListener('offline', disconnected);
     window.addEventListener('online', schedule);
     document.addEventListener('visibilitychange', schedule);
     schedule();
@@ -9130,6 +9146,7 @@ export function App() {
       remoteRefreshVersion.current += 1;
       window.clearTimeout(timer);
       window.clearInterval(watchdog);
+      window.removeEventListener('offline', disconnected);
       window.removeEventListener('online', schedule);
       document.removeEventListener('visibilitychange', schedule);
       unsubscribe();
@@ -9200,7 +9217,7 @@ export function App() {
   }, [effectiveCash, effectiveDeposit, investedPrincipal, joined, nickname, remoteRoomId, selectedTeamKey, studentAuthUserId, studentNumber, studentPasscodeHash, studentSessionToken, studentTotalAsset, teamMode]);
 
   useEffect(() => {
-    if (!supabaseConfigured || !remoteRoomId || !joined || !studentSessionToken || !nickname.trim() || submittedReport) return undefined;
+    if (!supabaseConfigured || !remoteRoomId || !joined || !studentSessionToken || !nickname.trim() || submittedReport || studentConnectionMessage) return undefined;
     // Quotes and team balances refresh often. Only changed learning data needs a write.
     const key = JSON.stringify([remoteRoomId, studentNumber, roundNotes, roundReflections, reflection]);
     if (lastLearningWrite.current === key) return undefined;
@@ -9269,7 +9286,7 @@ export function App() {
     }, 450);
 
     return () => window.clearTimeout(studentStateSaveTimer.current);
-  }, [activeTeam.lastDividendRound, activeTeam.tradeLogs, activeTeam.roundLogs, depositPrincipal, effectiveCash, effectiveDeposit, effectiveDepositInterestEarned, effectivePortfolio, gameStarted, initialCapitalGranted, joined, lastDividendRound, nickname, phase, reflection, remoteRoomId, roomPin, round, roundLogs, roundNotes, roundReflections, salaryPaidRounds, selectedTeamKey, showToast, studentAuthUserId, studentNumber, studentPasscodeHash, studentSessionToken, submittedReport, teamMode, tradeLogs]);
+  }, [activeTeam.lastDividendRound, activeTeam.tradeLogs, activeTeam.roundLogs, depositPrincipal, effectiveCash, effectiveDeposit, effectiveDepositInterestEarned, effectivePortfolio, gameStarted, initialCapitalGranted, joined, lastDividendRound, nickname, phase, reflection, remoteRoomId, roomPin, round, roundLogs, roundNotes, roundReflections, salaryPaidRounds, selectedTeamKey, showToast, studentAuthUserId, studentNumber, studentPasscodeHash, studentSessionToken, studentConnectionMessage, submittedReport, teamMode, tradeLogs]);
 
   useEffect(() => {
     if (!joined || !studentNumber) return;
@@ -9803,6 +9820,10 @@ export function App() {
       lastLearningWrite.current = remoteSavedState && joinRoomId
         ? JSON.stringify([joinRoomId, String(parsedNumber), remoteSavedState.roundNotes ?? {}, remoteSavedState.roundReflections ?? {},
           {good:'',improve:'',next:'',...(remoteSavedState.reflection ?? {})}]) : null;
+      if (joinRoomId) {
+        setStudentConnectionMessage('');
+        setStudentSaveStatus({status:'saved', message:'내 좌석에 연결됐어요. 거래와 학습 기록은 서버에 저장됩니다.'});
+      }
       setStudentPasscode('');
       setJoined(true);
     } catch (error) {
@@ -10960,6 +10981,7 @@ export function App() {
           onRoundNoteSave={handleRoundNoteSave}
           roundReflections={roundReflections}
           onRoundReflectionChange={handleRoundReflectionChange}
+          studentConnectionMessage={studentConnectionMessage}
           studentSaveStatus={studentSaveStatus}
         />
       ) : null}
