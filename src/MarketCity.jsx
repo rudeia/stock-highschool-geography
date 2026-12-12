@@ -218,7 +218,7 @@ function MarketActivity({ trades, round, showTrades }) {
   </div>;
 }
 
-export function MarketDisplay({ snapshot, waiting, disconnectHref, onRefresh }) {
+export function MarketDisplay({ snapshot, stale, waiting, disconnectHref, onRefresh }) {
   const moveHistory = useRef(new Set());
   const [fullscreenError, setFullscreenError] = useState(false);
   function toggleFullscreen() {
@@ -232,6 +232,7 @@ export function MarketDisplay({ snapshot, waiting, disconnectHref, onRefresh }) 
     <main className="city-display">
       <header className="city-display-header"><div className="city-display-brand"><Monitor size={24} aria-hidden="true" /><span>마켓 시티</span><strong>공용 시장</strong></div>
         <div className="display-header-tools">
+        {stale && <strong role="status">최신 자료 확인 중 · 직전 화면입니다</strong>}
         {onRefresh && <button className="command secondary" type="button" onClick={onRefresh}>현재 방 다시 연결</button>}
         {disconnectHref && <a href={disconnectHref}>다른 방 연결</a>}
         {document.fullscreenEnabled && <button className="command secondary" type="button" onClick={toggleFullscreen}><Maximize size={17} aria-hidden="true" />전체 화면 전환</button>}</div>

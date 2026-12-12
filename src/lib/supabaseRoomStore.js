@@ -1,3 +1,4 @@
+import { notifyClassroom } from './classroomSignals.js';
 import { retryLearningWrite } from './studentAdmission.js';
 import { accountPurchasingPower, lifetimeDepositInterest, normalizeAssetPolicy } from './marketRules.js';
 import { guestTeacherRoute, supabase, seatClient, supabaseConfigured } from './supabaseClient.js';
@@ -465,6 +466,7 @@ export async function fetchTeacherRoomHistory(ownerId, currentRoomId) {
 export async function setRemoteMarketOption(roomId, key, value) {
   const { error } = await supabase.rpc('set_classroom_market_option', { p_room_id: roomId, p_key: key, p_value: value });
   if (error) throw error;
+  notifyClassroom(roomId);
 }
 
 export async function fetchRemoteRoomById(roomId, signal) {
@@ -478,6 +480,7 @@ export async function updateRemoteRoom(roomId, patch, expected = {}) {
   const { data, error } = await supabase.from('rooms').update(patch).eq('id', roomId).match(expected).select('id').maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('방 상태가 변경되었습니다. 현재 수업 단계를 확인해주세요.');
+  if (Object.keys(patch).some(key => key !== 'final_reports_downloaded')) notifyClassroom(roomId);
   return true;
 }
 
@@ -566,7 +569,7 @@ async function seatRequest(room, op, data = {}, signal) {
 export async function readSeatRoom(id, signal, checkRevision = false) {
   const raw = await seatRequest(id, 'read', checkRevision ? { revision: seat.revision } : {}, signal);
   if (!raw || raw.unchanged) return raw;
-  if (checkRevision && !signal?.aborted) seat.revision = raw.revision;
+  if (!signal?.aborted) seat.revision = raw.revision;
   return {
     room: raw.room, players: [fromPlayerRow(raw.player)], studentStates: [fromStudentStateRow(raw.state)],
     teams: raw.team ? [fromTeamRow(raw.team)] : [], assets: (raw.assets || []).map(fromAssetRow),
@@ -585,13 +588,13 @@ export async function registerRemotePlayer(roomPin, player, passcode, signal) {
   signal?.throwIfAborted();
   if (data?.join_error) throw new Error(data.join_error);
   if (!data?.ticket || !data.player?.room_id) throw new Error('입장 확인에 실패했습니다. 다시 시도하세요.');
-  seat = { id: data.player.room_id, ticket: data.ticket, heartbeat: Date.now(), revision: '' };
+  seat = { id: data.player.room_id, ticket: data.ticket, teamKey: data.player.team_key || '', heartbeat: Date.now(), revision: '' };
   return fromPlayerRow(data.player);
 }
 
 export async function upsertRemotePlayer(roomId, player) {
   if (isSeatRoom(roomId)) {
-    if (Date.now() - (seat.heartbeat ?? 0) < 15000) return player;
+    if (Date.now() - (seat.heartbeat ?? 0) < 25000) return player;
     const current = seat;
     current.heartbeat = Date.now();
     try { await seatRequest(roomId, 'heartbeat'); }
@@ -686,11 +689,14 @@ export async function upsertRemoteStudentState(roomId, state) {
   return fromStudentStateRow(data);
 }
 
-export async function fetchRemoteSubmissions(roomId, signal) {
+// The settled bundle already contains all trades, holdings and round results.
+// During live counting only fetch the immutable student answers and identity.
+const REPORT_COLUMNS = 'id,room_id,user_id,student_number,nickname,mode,team_key,team_name,submission_method,total_asset,cash,deposit,invested_principal,return_rate,investor_type,round_notes,round_reflections,reflection,submitted_at';
+export async function fetchRemoteSubmissions(roomId, signal, answersOnly = false) {
   if (!supabaseConfigured || !roomId) return [];
   const { data, error } = await withSignal(supabase
     .from('final_submissions')
-    .select('*')
+    .select(answersOnly ? REPORT_COLUMNS : '*')
     .eq('room_id', roomId)
     .order('submitted_at', { ascending: true }), signal);
   if (error) throw error;
@@ -737,6 +743,7 @@ export async function insertMissingSubmissions(roomId, reports) {
       onConflict: 'room_id,nickname', ignoreDuplicates: true,
     });
   if (error) throw error;
+  notifyClassroom(roomId);
 }
 
 export async function upsertRemoteSubmission(roomId, report) {
@@ -759,24 +766,14 @@ export function groupEventsByRound(events) {
   }, {});
 }
 
-export function subscribeRemoteRoom(roomId, onChange) {
-  if (!supabaseConfigured || !roomId) return () => {};
+export function seatTeam(roomId) {
+  return isSeatRoom(roomId) ? seat.teamKey : '';
+}
 
-  const channel = supabase
-    .channel(`market-class-room-${roomId}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms', filter: `id=eq.${roomId}` }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'assets', filter: `room_id=eq.${roomId}` }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'round_events', filter: `room_id=eq.${roomId}` }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'room_round_results', filter: `room_id=eq.${roomId}` }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'players', filter: `room_id=eq.${roomId}` }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'team_accounts', filter: `room_id=eq.${roomId}` }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'student_states', filter: `room_id=eq.${roomId}` }, onChange)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'final_submissions', filter: `room_id=eq.${roomId}` }, onChange)
-    .subscribe();
-
-  return () => {
-    supabase.removeChannel(channel);
-  };
+export async function fetchTeacherStatus(roomId, signal) {
+  const { data, error } = await withSignal(supabase.rpc('classroom_teacher_status', { p_room: roomId }), signal);
+  if (error) throw error;
+  return data;
 }
 
 async function marketRpc(name, args) {
@@ -792,6 +789,7 @@ async function marketRpc(name, args) {
 
 export async function startRemoteClassGame(roomId) {
   await marketRpc('start_class_game', { p_room_id: roomId });
+  notifyClassroom(roomId);
 }
 
 function marketEventRows(roomId, events, round) {
@@ -804,6 +802,7 @@ export async function startRemoteClassRound(roomId, { round, context, assets, ev
     p_assets: assets.map((asset) => toAssetRow(roomId, asset)),
     p_events: marketEventRows(roomId, events, round), p_alerts: alerts,
   });
+  notifyClassroom(roomId);
 }
 
 export async function beginRemoteClassClose(roomId, round) {
@@ -819,6 +818,7 @@ export async function commitRemoteClassClose(roomId, { round, assets, events, st
     p_teams: teams.map((team) => toTeamRow(roomId, team)),
     p_result: toRoundResultRow(roomId, result), p_room_patch: roomPatch,
   });
+  notifyClassroom(roomId);
 }
 
 export async function executeRemoteClassOrder(roomId, { round, action, assetId = '', amount = 0, requestId, studentNumber }) {
@@ -828,6 +828,7 @@ export async function executeRemoteClassOrder(roomId, { round, action, assetId =
     p_room_id: roomId, p_round: round, p_request_id: requestId,
     p_action: action, p_asset_key: assetId, p_amount: Math.floor(amount), p_student_number: Number(studentNumber),
   });
+  if (response.team?.team_key) notifyClassroom(roomId, response.team.team_key);
   return {
     state: response.state ? fromStudentStateRow(response.state) : null,
     team: response.team ? fromTeamRow(response.team) : null,

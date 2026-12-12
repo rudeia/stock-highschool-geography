@@ -120,6 +120,22 @@ function ConnectedDisplay({ code, onConnect, onRefresh }) {
     let nextPoll;
     let request = null;
     let failures = 0;
+    let staleTimer;
+    let lastSuccess = 0;
+    const stale = () => {
+      const remaining = lastSuccess + 15000 - Date.now();
+      if (remaining <= 0) {
+        setSnapshot(null);
+        setStatus('offline');
+        return;
+      }
+      setStatus('stale');
+      window.clearTimeout(staleTimer);
+      staleTimer = window.setTimeout(() => {
+        setSnapshot(null);
+        setStatus('offline');
+      }, remaining);
+    };
     const refresh = async () => {
       window.clearTimeout(nextPoll);
       if (disposed || document.hidden || request) return;
@@ -129,29 +145,30 @@ function ConnectedDisplay({ code, onConnect, onRefresh }) {
       try {
         const value = await readDisplay(code, controller.signal);
         if (disposed || document.hidden) return;
+        window.clearTimeout(staleTimer);
         if (!value) {
+          lastSuccess = 0;
           setSnapshot(null);
           setStatus('invalid');
           return;
         }
         failures = 0;
+        lastSuccess = Date.now();
         setSnapshot(value);
         setStatus('connected');
       } catch {
         if (disposed || document.hidden) return;
         failures++;
-        setSnapshot(null);
-        setStatus('offline');
+        stale();
       } finally {
         window.clearTimeout(deadline);
         request = null;
       }
-      if (!disposed && !document.hidden) nextPoll = window.setTimeout(refresh, failures ? Math.min(15000, 3000 * failures) : 3000);
+      if (!disposed && !document.hidden) nextPoll = window.setTimeout(refresh, failures ? Math.min(10000, 1400 * failures) : 3000);
     };
     const offline = () => {
       request?.abort();
-      setSnapshot(null);
-      setStatus('offline');
+      stale();
     };
     const wake = () => { if (!document.hidden) refresh(); };
     refresh();
@@ -161,6 +178,7 @@ function ConnectedDisplay({ code, onConnect, onRefresh }) {
     document.addEventListener('visibilitychange', wake);
     return () => {
       disposed = true;
+      window.clearTimeout(staleTimer);
       window.clearTimeout(nextPoll);
       request?.abort();
       window.removeEventListener('online', wake);
@@ -171,7 +189,7 @@ function ConnectedDisplay({ code, onConnect, onRefresh }) {
   }, [code]);
 
   if (status === 'invalid') return <DisplayPairing initialCode={formatDisplayCode(code)} error="연결할 방을 찾을 수 없습니다. 교사 휴대폰의 현재 코드를 확인하세요." onConnect={onConnect} />;
-  return <MarketDisplay snapshot={snapshot} onRefresh={onRefresh}
+  return <MarketDisplay snapshot={snapshot} stale={status === 'stale'} onRefresh={onRefresh}
     waiting={status === 'offline' ? '서버와 연결이 끊겼습니다. 인터넷이 연결되면 다시 불러옵니다.' : '교실 앞 화면을 연결하고 있습니다.'}
     disconnectHref={classroomDisplayUrl()} />;
 }

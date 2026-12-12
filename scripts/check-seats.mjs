@@ -88,6 +88,12 @@ async function fullClass({db,fixture,start,close,rpc,teacherRpc}, mode){
     await s.enter();
   }));
   assert.equal((await db.query('select count(*)::int n from public.players where room_id=$1 and user_id is null',[room])).rows[0].n,40);
+  await assert.rejects(anon('classroom_teacher_status',room));
+  const status=()=>teacherRpc('classroom_teacher_status',room);
+  assert.equal((await status()).players,40);
+  assert.equal((await status()).submitted,0);
+  const playerRows=async()=> (await db.query(
+    'select team_key,ctid::text as loc from public.players where room_id=$1 order by student_number',[room])).rows;
   await teacherRpc('start_class_game',room);
   for(let q=1;q<=4;q++){
     if(q>1)await db.query("update public.rooms set current_round=$2,phase='setup' where id=$1",[room,q]);
@@ -98,8 +104,14 @@ async function fullClass({db,fixture,start,close,rpc,teacherRpc}, mode){
     }));
     if(q===1||q===3){
       for(const s of students){
+        const baseline=mode==='team' && s.number===1 ? await playerRows() : null;
         if(mode==='team') await s.use('order',{action:'claim',round:q,requestId:randomUUID()});
+        if(baseline)assert.deepEqual(await playerRows(),baseline);
         await s.use('order',{action:q===1?'buy':'sell',amount:q===1?1000000:500000,assetId:'stock',round:q,requestId:randomUUID()});
+        if(baseline){
+          const peers=rows=>rows.filter(row=>row.team_key!==s.team);
+          assert.deepEqual(peers(await playerRows()),peers(baseline));
+        }
       }
     }
     if(mode==='team' && q===1){
@@ -127,6 +139,7 @@ async function fullClass({db,fixture,start,close,rpc,teacherRpc}, mode){
     return {mode,studentNumber:s.number,nickname:row.nickname,teamKey:row.team_key,teamName:row.team_name,submissionMethod:row.submission_method,
       tradeLogs:row.trade_logs,submittedAt:row.submitted_at,depositInterestEarned:row.deposit_interest_earned,portfolio:row.portfolio,investmentAsset:row.investment_asset,roundReflections:row.round_reflections,reflection:row.reflection,cash:row.cash,deposit:row.deposit,totalAsset:row.total_asset,investedPrincipal:row.invested_principal,returnRate:row.return_rate};
   }));
+  assert.equal((await status()).submitted,40);
   const rows=buildArchiveRows({pin,roomMode:mode,totalRounds:4,phase:'제출마감본',reports,results:[],prompts:{}});
   const csv=encodeArchiveCsv(rows);
   for(const s of students){

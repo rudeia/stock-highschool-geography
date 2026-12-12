@@ -67,6 +67,7 @@ import {
   subscribeAuthChanges,
   updateTeacherPassword,
 } from './lib/supabaseAuth.js';
+import { connectClassroom } from './lib/classroomSignals.js';
 import {
   createRemoteRoom,
   startRemoteClassGame, startRemoteClassRound, beginRemoteClassClose, commitRemoteClassClose, executeRemoteClassOrder,
@@ -80,7 +81,7 @@ import {
   groupEventsByRound,
   insertRemoteIssue,
   registerRemotePlayer,
-  subscribeRemoteRoom,
+  fetchTeacherStatus, seatTeam,
   updateRemoteRoom,
   upsertRemotePlayer,
   upsertRemoteTeamAccount,
@@ -8635,6 +8636,7 @@ export function App() {
   const closeSubmissionsLock = useRef(false);
   const automaticArchives = useRef(new Set());
   const teacherSnapshot = useRef(null);
+  const manualRefresh = useRef(null);
   const [studentStates, setStudentStates] = useState([]);
   const [finalReportsDownloaded, setFinalReportsDownloaded] = useState(false);
   const [finalResultsOpen, setFinalResultsOpen] = useState(false);
@@ -8769,6 +8771,8 @@ export function App() {
     : submissions.length;
   const participantCount = players.length || submissions.length;
   const sealedSeat = Boolean(joined && gameFinished && submittedReport);
+  const sealedSeatRef = useRef(false);
+  useEffect(() => { sealedSeatRef.current = sealedSeat; }, [sealedSeat]);
   const finalRoundClosed = round === totalRounds && phase === 'closed';
   const allSubmissionsComplete = gameFinished && submittedCount === participantCount;
   const canEndGame = finalRoundClosed && allSubmissionsComplete && finalReportsDownloaded;
@@ -9076,7 +9080,7 @@ export function App() {
   }, [applyRemoteRoomBundle]);
 
   const refreshRemoteRoom = useCallback(async (roomId = remoteRoomId, signal) => {
-    if (!supabaseConfigured || !roomId) return;
+    if (!supabaseConfigured || !roomId || (signal && manualRefresh.current === roomId)) return;
     const version = ++remoteRefreshVersion.current;
     if (isSeatRoom(roomId)) {
       const snapshot = await readSeatRoom(roomId, signal, true);
@@ -9087,16 +9091,39 @@ export function App() {
       setSubmissions(snapshot.submissions);
       return;
     }
-    const [bundle, remoteSubmissions] = await Promise.all([
-      fetchRemoteRoomById(roomId, signal),
-      fetchRemoteSubmissions(roomId, signal),
-    ]);
-    if (signal?.aborted || version !== remoteRefreshVersion.current) return;
-    setUnavailableRoomId(bundle ? null : roomId);
-    if (!bundle) return;
-    applyRemoteRoomBundle(bundle);
-    teacherSnapshot.current = { bundle, submissions: remoteSubmissions };
-    setSubmissions(remoteSubmissions);
+    // Background checks must not supersede the teacher's explicit stage change.
+    if (!signal) manualRefresh.current = roomId;
+    const outdated = () => signal?.aborted || version !== remoteRefreshVersion.current;
+    try {
+      const status = await fetchTeacherStatus(roomId, signal);
+      if (outdated()) return;
+      if (!status) {
+        setUnavailableRoomId(roomId);
+        return;
+      }
+      const { submitted, ...state } = status;
+      const signature = JSON.stringify(state);
+      const previous = teacherSnapshot.current;
+      const sameRoom = previous?.bundle?.room.id === roomId;
+      // Refresh presence periodically even when no account or answer changes.
+      const reuse = signal && sameRoom && signature === previous.signature
+        && Date.now() - previous.loadedAt < 35000;
+      if (reuse && submitted === previous.submissions.length) return;
+      const [bundle, remoteSubmissions] = await Promise.all([
+        reuse ? previous.bundle : fetchRemoteRoomById(roomId, signal),
+        submitted ? fetchRemoteSubmissions(roomId, signal, true) : [],
+      ]);
+      if (outdated()) return;
+      setUnavailableRoomId(bundle ? null : roomId);
+      if (!bundle) return;
+      if (!reuse) applyRemoteRoomBundle(bundle);
+      teacherSnapshot.current = {
+        bundle, submissions: remoteSubmissions, signature, loadedAt: reuse ? previous.loadedAt : Date.now(),
+      };
+      setSubmissions(remoteSubmissions);
+    } finally {
+      if (!signal && manualRefresh.current === roomId) manualRefresh.current = null;
+    }
   }, [applyRemoteRoomBundle, remoteRoomId]);
 
   useEffect(() => {
@@ -9143,6 +9170,7 @@ export function App() {
     let queued = false;
     let timer = null;
     let lastUpdate = 0;
+    let retryAt = 0;
     let request;
     const seatSession = isSeatRoom(remoteRoomId);
     function disconnected() {
@@ -9169,6 +9197,8 @@ export function App() {
           setStudentJoinError('다른 화면에서 같은 좌석으로 입장했습니다. 이 화면을 쓰려면 다시 입장하세요.');
           return;
         }
+        lastUpdate = 0;
+        retryAt = Date.now() + 1300 + Math.random() * 1500;
         disconnected();
         if (active) setSyncStatus(`수업 연결을 다시 시도합니다. ${error.message}`);
       } finally {
@@ -9178,20 +9208,24 @@ export function App() {
       }
     }
     function schedule() {
-      if (timer === null) timer = window.setTimeout(sync, 200);
+      if (!active || timer !== null) return;
+      // Coalesce simultaneous hints and spread a class-wide update over time.
+      const delay = seatSession ? 140 + Math.random() * 610 : 0;
+      timer = window.setTimeout(sync, Math.max(delay, Math.max(lastUpdate + 750, retryAt) - Date.now()));
     }
-    const unsubscribe = seatSession ? () => {} : subscribeRemoteRoom(remoteRoomId, schedule);
-    // Once a report is sealed, only the end-of-class transition remains.
-    const interval = seatSession
-      ? (sealedSeat ? 30000 + Math.floor(Math.random() * 5000) : 2600 + Math.floor(Math.random() * 900))
-      : (hostAuthenticated ? 10000 : 15000) + Math.floor(Math.random() * 3000);
+    const link = connectClassroom(remoteRoomId, seatTeam(remoteRoomId), seatSession ? schedule : null);
+    const stagger = Math.random();
     const watchdog = window.setInterval(() => {
-      if (seatSession || Date.now() - lastUpdate >= interval) schedule();
-    }, interval);
+      if (pending) return;
+      const interval = !seatSession ? 900
+        : sealedSeatRef.current ? 35000 + stagger * 6000
+        : link.ready() ? 14000 + stagger * 6000 : 3500 + stagger * 1500;
+      if (Date.now() - lastUpdate >= interval) schedule();
+    }, seatSession ? 900 : 300);
     window.addEventListener('offline', disconnected);
     window.addEventListener('online', schedule);
     document.addEventListener('visibilitychange', schedule);
-    if (!seatSession || !sealedSeat) schedule();
+    schedule();
     return () => {
       active = false;
       request?.abort();
@@ -9201,9 +9235,9 @@ export function App() {
       window.removeEventListener('offline', disconnected);
       window.removeEventListener('online', schedule);
       document.removeEventListener('visibilitychange', schedule);
-      unsubscribe();
+      link.close();
     };
-  }, [hostAuthenticated, refreshRemoteRoom, remoteRoomId, sealedSeat]);
+  }, [refreshRemoteRoom, remoteRoomId]);
 
   useEffect(() => {
     if (supabaseConfigured || !joined) return;
