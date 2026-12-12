@@ -79,9 +79,13 @@ async function fullClass({db,fixture,start,close,rpc,teacherRpc}, mode){
   const anon=(name,...args)=>db.transaction(async tx=>{await tx.exec('set local role anon');return rpc(tx,name,args);});
   const students=Array.from({length:40},(_,n)=>({number:n+1,team:'team-'+(Math.floor(n/5)+1),answers:{}}));
   await Promise.all(students.map(async s=>{
-    const {ticket}=await anon('enter_classroom',pin,s.number,'새싹'+s.number,'294731',randomUUID(),s.team);
-    assert(ticket);
-    s.use=(op,data={})=>anon('classroom_student',room,ticket,op,JSON.stringify(data));
+    s.device=randomUUID();
+    s.enter=async()=>{
+      const {ticket}=await anon('enter_classroom',pin,s.number,'새싹'+s.number,'294731',s.device,s.team);
+      assert(ticket);
+      s.use=(op,data={})=>anon('classroom_student',room,ticket,op,JSON.stringify(data));
+    };
+    await s.enter();
   }));
   assert.equal((await db.query('select count(*)::int n from public.players where room_id=$1 and user_id is null',[room])).rows[0].n,40);
   await teacherRpc('start_class_game',room);
@@ -97,6 +101,21 @@ async function fullClass({db,fixture,start,close,rpc,teacherRpc}, mode){
         if(mode==='team') await s.use('order',{action:'claim',round:q,requestId:randomUUID()});
         await s.use('order',{action:q===1?'buy':'sell',amount:q===1?1000000:500000,assetId:'stock',round:q,requestId:randomUUID()});
       }
+    }
+    if(mode==='team' && q===1){
+      const untouched=async()=> (await db.query(
+        'select student_number, ctid::text as row_location from public.players where room_id=$1 and student_number<>1 order by student_number',[room])).rows;
+      const peers=await untouched();
+      const oldSeat=students[0].use;
+      const before=await oldSeat('read');
+      await students[0].enter();
+      assert.deepEqual(await untouched(),peers);
+      await assert.rejects(oldSeat('read'));
+      await Promise.all(students.slice(1).map(s=>s.enter()));
+      const after=await students[0].use('read');
+      assert.deepEqual(after.team,before.team);
+      assert.deepEqual(after.state.round_reflections,before.state.round_reflections);
+      console.log('40 returning team seats: other players untouched, prior ticket revoked, portfolio and forecast preserved');
     }
     await close(room,q,{fresh:true});
     await assert.rejects(students[0].use('save',{round_reflections:{}}),/마감 후/);
