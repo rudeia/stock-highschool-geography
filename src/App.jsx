@@ -4571,6 +4571,28 @@ function downloadRoomArchive(bundle, submissions) {
   return { complete, filename };
 }
 
+// A complete teacher snapshot is immutable after final settlement. Reuse it
+// in the click handler so downloading does not depend on another network trip.
+function confirmedArchive(snapshot, roomId) {
+  const { bundle, submissions } = snapshot ?? {};
+  const room = bundle?.room;
+  const rounds = Number(room?.total_rounds);
+  const fullHistory = logs => rounds > 0 && logs?.length === rounds
+    && Array.from({ length: rounds }, (_, i) => i + 1).every(q => logs.some(row => Number(row.round) === q));
+  if (!room || !roomId || room.id !== roomId || !['closed', 'ended'].includes(room.phase)
+    || Number(room.current_round) !== Number(room.total_rounds)
+    || !bundle.players.length || bundle.players.length !== submissions?.length
+    || !fullHistory(bundle.roundResults)) return null;
+  const complete = bundle.players.every(player => {
+    const account = room.mode === 'team'
+      ? bundle.teams.find(team => team.key === player.teamKey)
+      : bundle.studentStates.find(state => Number(state.studentNumber) === Number(player.studentNumber));
+    return fullHistory(account?.roundLogs)
+      && submissions.some(item => submissionMatchesPlayer(item, player) && ['student', 'teacher-close'].includes(item.submissionMethod));
+  });
+  return complete ? snapshot : null;
+}
+
 async function fetchArchiveRecords(roomId) {
   const [bundle, submissions] = await Promise.all([fetchRemoteRoomById(roomId), fetchRemoteSubmissions(roomId)]);
   if (!bundle) throw new Error('수업 방의 기록을 불러올 수 없습니다.');
@@ -8612,6 +8634,7 @@ export function App() {
   const submissionLock = useRef(false);
   const closeSubmissionsLock = useRef(false);
   const automaticArchives = useRef(new Set());
+  const teacherSnapshot = useRef(null);
   const [studentStates, setStudentStates] = useState([]);
   const [finalReportsDownloaded, setFinalReportsDownloaded] = useState(false);
   const [finalResultsOpen, setFinalResultsOpen] = useState(false);
@@ -8745,6 +8768,7 @@ export function App() {
     ? players.filter((player) => submissions.some((submission) => submissionMatchesPlayer(submission, player))).length
     : submissions.length;
   const participantCount = players.length || submissions.length;
+  const sealedSeat = Boolean(joined && gameFinished && submittedReport);
   const finalRoundClosed = round === totalRounds && phase === 'closed';
   const allSubmissionsComplete = gameFinished && submittedCount === participantCount;
   const canEndGame = finalRoundClosed && allSubmissionsComplete && finalReportsDownloaded;
@@ -8772,7 +8796,8 @@ export function App() {
           }
           return;
         }
-        const { bundle, submissions: confirmed } = await fetchArchiveRecords(remoteRoomId);
+        const storedReport = allSubmissionsComplete && confirmedArchive(teacherSnapshot.current, remoteRoomId);
+        const { bundle, submissions: confirmed } = storedReport || await fetchArchiveRecords(remoteRoomId);
         if (cancelled) return;
         const complete = bundle.players.every((player) => confirmed.some((report) => submissionMatchesPlayer(report, player)));
         if (stored(archiveDownloadKey(remoteRoomId, complete))) return;
@@ -9000,6 +9025,7 @@ export function App() {
       if (cancelled) return;
       if (bundle) {
         applyRemoteRoomBundle(bundle);
+        teacherSnapshot.current = { bundle, submissions: remoteSubmissions };
         setSubmissions(remoteSubmissions);
         setSyncStatus('이 교사 계정의 기존 수업 방을 불러왔습니다.');
         if (preferredRoom) setView('host');
@@ -9037,6 +9063,7 @@ export function App() {
     setStudentEntryAllowed(false);
     if (bundle) {
       applyRemoteRoomBundle(bundle);
+      teacherSnapshot.current = { bundle, submissions };
       setSubmissions(submissions);
       setSyncStatus('게스트 수업 방에 연결했습니다.');
     } else {
@@ -9068,6 +9095,7 @@ export function App() {
     setUnavailableRoomId(bundle ? null : roomId);
     if (!bundle) return;
     applyRemoteRoomBundle(bundle);
+    teacherSnapshot.current = { bundle, submissions: remoteSubmissions };
     setSubmissions(remoteSubmissions);
   }, [applyRemoteRoomBundle, remoteRoomId]);
 
@@ -9153,14 +9181,17 @@ export function App() {
       if (timer === null) timer = window.setTimeout(sync, 200);
     }
     const unsubscribe = seatSession ? () => {} : subscribeRemoteRoom(remoteRoomId, schedule);
-    const interval = seatSession ? 1800 + Math.floor(Math.random() * 500) : (hostAuthenticated ? 10000 : 15000) + Math.floor(Math.random() * 3000);
+    // Once a report is sealed, only the end-of-class transition remains.
+    const interval = seatSession
+      ? (sealedSeat ? 30000 + Math.floor(Math.random() * 5000) : 1800 + Math.floor(Math.random() * 500))
+      : (hostAuthenticated ? 10000 : 15000) + Math.floor(Math.random() * 3000);
     const watchdog = window.setInterval(() => {
       if (seatSession || Date.now() - lastUpdate >= interval) schedule();
     }, interval);
     window.addEventListener('offline', disconnected);
     window.addEventListener('online', schedule);
     document.addEventListener('visibilitychange', schedule);
-    schedule();
+    if (!seatSession || !sealedSeat) schedule();
     return () => {
       active = false;
       request?.abort();
@@ -9172,7 +9203,7 @@ export function App() {
       document.removeEventListener('visibilitychange', schedule);
       unsubscribe();
     };
-  }, [hostAuthenticated, refreshRemoteRoom, remoteRoomId]);
+  }, [hostAuthenticated, refreshRemoteRoom, remoteRoomId, sealedSeat]);
 
   useEffect(() => {
     if (supabaseConfigured || !joined) return;
@@ -10051,6 +10082,7 @@ export function App() {
     setRoundNoteSaveStates({});
     // Week 4 §3.6 — 체크포인트 학습 질문 응답 초기화
     setRoundReflections({});
+    teacherSnapshot.current = null;
     setSubmissions([]);
     setStudentStates([]);
     setFinalReportsDownloaded(false);
@@ -10451,7 +10483,8 @@ export function App() {
     setSubmitting(true);
     try {
       let bundle = localArchiveBundle();
-      if (remoteRoomId) {
+      // The seat submission RPC resolves the ledger and player itself.
+      if (remoteRoomId && !isSeatRoom(remoteRoomId)) {
         bundle = await fetchRemoteRoomById(remoteRoomId);
         if (!bundle) throw new Error('수업 방에 다시 연결해주세요.');
       }
@@ -10503,7 +10536,9 @@ export function App() {
   async function handleDownloadSubmissions() {
     if (!gameFinished) return;
     try {
-      const records = remoteRoomId ? await fetchArchiveRecords(remoteRoomId) : { bundle: localArchiveBundle(), submissions };
+      const snapshot = hostAuthenticated && !joined && allSubmissionsComplete
+        && confirmedArchive(teacherSnapshot.current, remoteRoomId);
+      const records = snapshot || (remoteRoomId ? await fetchArchiveRecords(remoteRoomId) : { bundle: localArchiveBundle(), submissions });
       const { complete } = downloadRoomArchive(records.bundle, records.submissions);
       if (complete) {
         if (remoteRoomId) await updateRemoteRoom(remoteRoomId, { final_reports_downloaded: true });

@@ -11,7 +11,7 @@ for (const node of ast.program.body) {
   if (node.type === 'FunctionDeclaration') declarations.set(node.id.name, node);
   if (node.type === 'VariableDeclaration') for (const declaration of node.declarations) if (declaration.id.type === 'Identifier') declarations.set(declaration.id.name, node);
 }
-const roots = ['replayLesson','initialTradableAssets','scenarioEvents','resolveRoundScenario', 'priceRoundScenario', 'expectedRoundPricing', 'moveAssetsLocally', 'getPassiveMarketMove', 'buildFinalResultRows', 'buildFinalSubmissionReport'];
+const roots = ['confirmedArchive','replayLesson','initialTradableAssets','scenarioEvents','resolveRoundScenario', 'priceRoundScenario', 'expectedRoundPricing', 'moveAssetsLocally', 'getPassiveMarketMove', 'buildFinalResultRows', 'buildFinalSubmissionReport'];
 const selected = new Set();
 function walk(value) {
   if (!value || typeof value !== 'object') return;
@@ -210,4 +210,28 @@ import { roleFor } from '../src/lib/lessonPlan.js';
     Array.from({ length: 5 }, (_, student) => roleFor(student, q + 1)));
   for (const round of jobs) assert.equal(new Set(round).size, 5);
   for (let seat = 0; seat < 5; seat++) assert.equal(new Set(jobs.map(row => row[seat])).size, 4);
+}
+
+{
+  const room = { id:'mine', phase:'closed', mode:'team', current_round:4, total_rounds:4 };
+  const players = Array.from({length:40}, (_, i) => ({studentNumber:i+1, teamKey:'t'+Math.floor(i/5)}));
+  const roundResults = [1,2,3,4].map(round => ({round}));
+  const teams = Array.from({length:8}, (_, i) => ({key:'t'+i, roundLogs:roundResults}));
+  const submissions = players.map(p => ({studentNumber:p.studentNumber, submissionMethod:'student'}));
+  const snapshot = {bundle:{room, players, teams, roundResults}, submissions};
+  const cached = (fields={}, reports=submissions) =>
+    engine.confirmedArchive({bundle:{...snapshot.bundle,...fields},submissions:reports},room.id);
+  assert.deepEqual(cached(), snapshot);
+  assert.equal(engine.confirmedArchive(snapshot, 'another-room'), null);
+  assert.equal(cached({}, submissions.slice(1)), null);
+  assert.equal(cached({}, [submissions[1], ...submissions.slice(1)]), null);
+  assert.equal(cached({room:{...room,phase:'open'}}), null);
+  assert.equal(cached({teams:teams.slice(1)}), null);
+  assert.equal(cached({roundResults:[...roundResults.slice(1), roundResults[2]]}), null);
+  assert.equal(cached({teams:teams.map(t=>({...t,roundLogs:roundResults.slice(1)}))}), null);
+  const individual = {room:{...room,mode:'individual'},
+    studentStates:players.map(p=>({...p,roundLogs:roundResults}))};
+  assert(cached(individual));
+  assert.equal(cached({...individual,studentStates:individual.studentStates.slice(1)}), null);
+  console.log('Complete teacher archive: verified roster, account histories, all rounds and room binding passed');
 }
