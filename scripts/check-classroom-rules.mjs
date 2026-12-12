@@ -187,3 +187,18 @@ import { waitForStudentSession } from '../src/lib/studentAdmission.js';
   assert.equal(calls,4);
   console.log('Admission: throttle only, cancellation and bounded retries passed');
 }
+
+import { studentEntry, studentUrl } from '../src/lib/studentEntry.js';
+{
+  const home = 'https://class.example';
+  const fresh = pin => new URL(studentUrl(home,pin,home + '/assets/index-test19.js'));
+  const first = fresh('001234');
+  assert.equal(first.pathname, '/join.html');
+  assert.equal(first.search, '?v=test19');
+  assert.deepEqual(studentEntry(first), { fromQr:true, pin:'001234' });
+  assert.equal(first.href.split('#')[0], fresh('998877').href.split('#')[0]);
+  assert.equal(studentEntry(fresh('12x')).pin,'');
+  assert.equal(studentEntry(new URL(home+'/?view=student&entry=qr&pin=001234')).pin,'001234');
+  assert.equal(studentEntry(new URL(home+'/?view=display#pin=001234')).fromQr,false);
+  console.log('QR entry: versioned cache path, fragment PIN and original links passed');
+}

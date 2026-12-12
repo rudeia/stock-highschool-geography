@@ -1,3 +1,4 @@
+import { studentUrl } from './studentEntry.js';
 import { supabase } from './supabaseClient.js';
 
 export function normalizeDisplayCode(value) {
@@ -21,7 +22,7 @@ export function classroomDisplayUrl(code = '') {
 
 export function getJoinUrl(roomPin) {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
-  return `${origin}/?view=student&pin=${roomPin}&entry=qr`;
+  return studentUrl(origin, roomPin, import.meta.url);
 }
 
 export async function manageDisplay(roomId, options = {}, signal) {

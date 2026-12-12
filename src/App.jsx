@@ -1,3 +1,4 @@
+import { studentEntry } from './lib/studentEntry.js';
 import { waitForStudentSession } from './lib/studentAdmission.js';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
@@ -1824,14 +1825,13 @@ function formatDateTime(value) {
 
 function getInitialRoomPin() {
   if (typeof window === 'undefined') return '';
-  const pinFromUrl = new URLSearchParams(window.location.search).get('pin');
-  return pinFromUrl && /^[0-9]{6}$/.test(pinFromUrl) ? pinFromUrl : '';
+  return studentEntry(window.location).pin;
 }
 
 function getInitialView() {
   if (typeof window === 'undefined') return 'entry';
   const params = new URLSearchParams(window.location.search);
-  if (params.get('view') === 'student' && params.get('entry') === 'qr') return 'student';
+  if (studentEntry(window.location).fromQr) return 'student';
   if (guestTeacherRoute) return 'guest';
   if (params.get('view') === 'host-login' || params.has('classroom')) return 'host-login';
   return 'entry';
@@ -1839,8 +1839,7 @@ function getInitialView() {
 
 function getInitialStudentEntryAllowed() {
   if (typeof window === 'undefined') return false;
-  const params = new URLSearchParams(window.location.search);
-  return params.get('view') === 'student' && params.get('entry') === 'qr';
+  return studentEntry(window.location).fromQr;
 }
 
 function getPortfolioValue(portfolio, assets) {
@@ -5365,7 +5364,16 @@ function FinalReport({
       </div>
 
       {!submission && (
-        <a className="command secondary print-hide final-record-shortcut" href="#final-record-editor">
+        <a
+          className="command secondary print-hide final-record-shortcut"
+          href="#final-record-editor"
+          onClick={(event) => {
+            // Keep the QR fragment intact for a refresh after jumping to the form.
+            if (window.location.pathname !== '/join.html') return;
+            event.preventDefault();
+            document.getElementById('final-record-editor')?.scrollIntoView();
+          }}
+        >
           마지막 분기 기록·후기 작성하기
         </a>
       )}
@@ -7856,13 +7864,14 @@ function StudentView({
           </label>
           {teamMode ? (
             <div className="team-picker" aria-label="모둠 선택">
-              <span>모둠 선택</span>
+              <span>{selectedTeamKey ? `내 모둠 · ${teamAccounts.find(t=>t.key===selectedTeamKey)?.name}` : '선생님이 정한 모둠을 선택하세요'}</span>
               <div>
                 {teamAccounts.map((team) => (
                   <button
                     className={selectedTeamKey === team.key ? 'active' : ''}
                     type="button"
                     key={team.key}
+                    aria-pressed={selectedTeamKey === team.key}
                     onClick={() => setSelectedTeamKey(team.key)}
                     disabled={joining || team.bankrupt}
                   >
@@ -7878,7 +7887,7 @@ function StudentView({
             <button type="button" className="command secondary" onClick={cancelWait}>대기 취소하고 수정</button>
           </div>}
           {studentJoinError ? <p className="auth-error">{studentJoinError}</p> : null}
-          <button className="command primary wide" type="button" onClick={onJoin} disabled={joining || !/^[0-9]{6}$/.test(roomPin) || !nickname.trim() || !studentNumber || !/^[0-9]{6}$/.test(studentPasscode)}>
+          <button className="command primary wide" type="button" onClick={onJoin} disabled={joining || (teamMode && !selectedTeamKey) || !/^[0-9]{6}$/.test(roomPin) || !nickname.trim() || !studentNumber || !/^[0-9]{6}$/.test(studentPasscode)}>
             <LogIn size={19} aria-hidden="true" />
             {joinWait ? '자동 재시도 대기 중' : joining ? '내 자리 확인 중…' : roomFull ? '기존 자리로 재입장' : '입장하기'}
           </button>
@@ -8584,7 +8593,7 @@ export function App() {
   const [portfolio, setPortfolio] = useState({});
   const [lastDividendRound, setLastDividendRound] = useState(0);
   const [teamAccounts, setTeamAccounts] = useState(createDefaultTeamAccounts);
-  const [selectedTeamKey, setSelectedTeamKey] = useState(teamTemplates[0].key);
+  const [selectedTeamKey, setSelectedTeamKey] = useState('');
   const [selectedAssetId, setSelectedAssetId] = useState(initialTradableAssets[0].id);
   const [tradeAmount, setTradeAmount] = useState('10000000');
   const [depositAmount, setDepositAmount] = useState('10000000');
@@ -9726,6 +9735,11 @@ export function App() {
         joinRoomId = latestBundle.room.id;
         joinPlayers = latestBundle.players ?? [];
         joinRoomMode = (latestBundle.room.mode ?? 'individual') === 'team';
+        if (joinRoomMode && (!teamMode || !selectedTeamKey)) {
+          applyRemoteRoomBundle(latestBundle);
+          setStudentJoinError('모둠을 선택한 뒤 입장해 주세요.');
+          return;
+        }
         joinGameStarted = Boolean(latestBundle.room.game_started);
         joinRound = Number(latestBundle.room.current_round ?? round);
         joinPhase = latestBundle.room.phase ?? phase;
@@ -10011,7 +10025,7 @@ export function App() {
     setPortfolio(nextRoom.portfolio);
     setLastDividendRound(0);
     setTeamAccounts(nextTeams);
-    setSelectedTeamKey(teamTemplates[0].key);
+    setSelectedTeamKey('');
     setSelectedAssetId(nextRoom.selectedAssetId);
     setTradeAmount(nextRoom.tradeAmount);
     setDepositAmount(nextRoom.depositAmount);
@@ -10695,6 +10709,7 @@ export function App() {
         <EntryView
           roomPin={roomPin}
           onRoomPinChange={(value) => {
+            setSelectedTeamKey('');
             setPreviewPlayerCount(0);
             setRoomPin(value);
             setRemoteRoomId(null);
@@ -10904,6 +10919,7 @@ export function App() {
           teamIndex={players.find(p=>+p.studentNumber===+studentNumber)?.teamIndex ?? players.filter(p=>p.teamKey===selectedTeamKey).sort((a,b)=>a.studentNumber-b.studentNumber).findIndex(p=>+p.studentNumber===+studentNumber)}
           roomPin={roomPin}
           onRoomPinChange={(value) => {
+            setSelectedTeamKey('');
             setPreviewPlayerCount(0);
             setRoomPin(value);
             setRemoteRoomId(null);
