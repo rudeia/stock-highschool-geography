@@ -218,7 +218,7 @@ function MarketActivity({ trades, round, showTrades }) {
   </div>;
 }
 
-export function MarketDisplay({ snapshot, waiting, disconnectHref }) {
+export function MarketDisplay({ snapshot, waiting, disconnectHref, onRefresh }) {
   const moveHistory = useRef(new Set());
   const [fullscreenError, setFullscreenError] = useState(false);
   function toggleFullscreen() {
@@ -231,7 +231,9 @@ export function MarketDisplay({ snapshot, waiting, disconnectHref }) {
   return (
     <main className="city-display">
       <header className="city-display-header"><div className="city-display-brand"><Monitor size={24} aria-hidden="true" /><span>마켓 시티</span><strong>공용 시장</strong></div>
-        <div className="display-header-tools">{disconnectHref && <a href={disconnectHref}>다른 방 연결</a>}
+        <div className="display-header-tools">
+        {onRefresh && <button className="command secondary" type="button" onClick={onRefresh}>현재 방 다시 연결</button>}
+        {disconnectHref && <a href={disconnectHref}>다른 방 연결</a>}
         {document.fullscreenEnabled && <button className="command secondary" type="button" onClick={toggleFullscreen}><Maximize size={17} aria-hidden="true" />전체 화면 전환</button>}</div>
       </header>
       {fullscreenError && <p role="status">브라우저의 전체 화면 기능을 이용해 주세요.</p>}

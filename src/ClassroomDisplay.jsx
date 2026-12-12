@@ -112,7 +112,7 @@ function DisplayPairing({ initialCode = '', error = '', onConnect }) {
   </div></section></main>;
 }
 
-function ConnectedDisplay({ code, onConnect }) {
+function ConnectedDisplay({ code, onConnect, onRefresh }) {
   const [snapshot, setSnapshot] = useState(null);
   const [status, setStatus] = useState('connecting');
   useEffect(() => {
@@ -171,7 +171,7 @@ function ConnectedDisplay({ code, onConnect }) {
   }, [code]);
 
   if (status === 'invalid') return <DisplayPairing initialCode={formatDisplayCode(code)} error="연결할 방을 찾을 수 없습니다. 교사 휴대폰의 현재 코드를 확인하세요." onConnect={onConnect} />;
-  return <MarketDisplay snapshot={snapshot}
+  return <MarketDisplay snapshot={snapshot} onRefresh={onRefresh}
     waiting={status === 'offline' ? '서버와 연결이 끊겼습니다. 인터넷이 연결되면 다시 불러옵니다.' : '교실 앞 화면을 연결하고 있습니다.'}
     disconnectHref={classroomDisplayUrl()} />;
 }
@@ -192,5 +192,5 @@ export function ClassroomDisplayWindow() {
   };
   if (!supabaseConfigured || !validDisplayCode(code)) return <DisplayPairing
     error={code ? '교실 화면 링크가 올바르지 않습니다. 교사에게 표시된 코드를 입력하세요.' : ''} onConnect={connect} />;
-  return <ConnectedDisplay key={code + ':' + attempt} code={code} onConnect={connect} />;
+  return <ConnectedDisplay key={code + ':' + attempt} code={code} onConnect={connect} onRefresh={() => setAttempt(number => number + 1)} />;
 }

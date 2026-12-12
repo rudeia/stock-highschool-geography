@@ -1,3 +1,4 @@
+import { retryLearningWrite } from './studentAdmission.js';
 import { accountPurchasingPower, lifetimeDepositInterest, normalizeAssetPolicy } from './marketRules.js';
 import { guestTeacherRoute, supabase, seatClient, supabaseConfigured } from './supabaseClient.js';
 
@@ -550,13 +551,16 @@ export function isSeatRoom(id) { return Boolean(seat && seat.id === id); }
 async function seatRequest(room, op, data = {}, signal) {
   if (!isSeatRoom(room)) throw new Error('수업 방에 다시 입장하세요.');
   const current = seat;
-  const { data: value, error } = await withSignal(seatClient.rpc('classroom_student', {
-    p_room: room, p_ticket: current.ticket, p_op: op, p_data: data,
-  }), signal);
-  if (error) throw error;
-  if (seat !== current) throw new Error('접속 기기가 변경되었습니다.');
-  if (!value && op !== 'read') throw new Error('만료된 수업 방입니다.');
-  return value;
+  return retryLearningWrite(op, async () => {
+    if (seat !== current) throw new Error('접속 기기가 변경되었습니다.');
+    const { data: value, error } = await withSignal(seatClient.rpc('classroom_student', {
+      p_room: room, p_ticket: current.ticket, p_op: op, p_data: data,
+    }), signal);
+    if (error) throw error;
+    if (seat !== current) throw new Error('접속 기기가 변경되었습니다.');
+    if (!value && op !== 'read') throw new Error('만료된 수업 방입니다.');
+    return value;
+  });
 }
 
 export async function readSeatRoom(id, signal, checkRevision = false) {

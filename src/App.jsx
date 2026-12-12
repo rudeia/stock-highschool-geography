@@ -9183,7 +9183,7 @@ export function App() {
     const unsubscribe = seatSession ? () => {} : subscribeRemoteRoom(remoteRoomId, schedule);
     // Once a report is sealed, only the end-of-class transition remains.
     const interval = seatSession
-      ? (sealedSeat ? 30000 + Math.floor(Math.random() * 5000) : 1800 + Math.floor(Math.random() * 500))
+      ? (sealedSeat ? 30000 + Math.floor(Math.random() * 5000) : 2600 + Math.floor(Math.random() * 900))
       : (hostAuthenticated ? 10000 : 15000) + Math.floor(Math.random() * 3000);
     const watchdog = window.setInterval(() => {
       if (seatSession || Date.now() - lastUpdate >= interval) schedule();

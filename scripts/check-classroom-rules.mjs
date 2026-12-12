@@ -170,7 +170,7 @@ assert.equal(showStage({lesson:'energy',reveal:{round:1,step:3}},2),0);
 assert.equal(forecastSummary([{roundReflections:{1:{forecast:{direction:'상승'}}}}],1,true).votes,null);
 console.log('16 chapters, comparison prices, fees, vote suppression and reveal reset passed');
 
-import { waitForStudentSession } from '../src/lib/studentAdmission.js';
+import { waitForStudentSession, retryLearningWrite } from '../src/lib/studentAdmission.js';
 {
   let calls=0;
   const retry = () => { if (++calls < 3) throw { status:429 }; return 'ok'; };
@@ -234,4 +234,22 @@ import { roleFor } from '../src/lib/lessonPlan.js';
   assert(cached(individual));
   assert.equal(cached({...individual,studentStates:individual.studentStates.slice(1)}), null);
   console.log('Complete teacher archive: verified roster, account histories, all rounds and room binding passed');
+}
+
+{
+  for (const op of ['save','submit']) {
+    let calls=0;
+    const result=await retryLearningWrite(op, async()=>{
+      if (++calls<3) throw {code:'57014'};
+      return 'confirmed';
+    }, async ms=>assert(ms>=800 && ms<2300));
+    assert.equal(result,'confirmed');
+    assert.equal(calls,3);
+  }
+  for(const [op,code,limit] of [['order','57014',1],['submit','42501',1],['save','P0001',1],['save','57014',3]]) {
+    let tries=0;
+    await assert.rejects(retryLearningWrite(op,()=>{tries++;throw {code};},async()=>{}),e=>e.code===code);
+    assert.equal(tries,limit);
+  }
+  console.log('Bounded forecast and report retries, order and permission error exclusions passed');
 }

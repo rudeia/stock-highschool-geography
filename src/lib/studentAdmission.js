@@ -33,3 +33,16 @@ function delay(ms, signal) {
     signal.addEventListener('abort', cancel, { once: true });
   });
 }
+
+// Only replay the same learning record after a database timeout. A draft
+// replaces its own fields, and the server returns the first sealed report.
+export async function retryLearningWrite(op, send, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await send();
+    } catch (error) {
+      if (!['save', 'submit'].includes(op) || !['57014', '55P03', 'PGRST003'].includes(error?.code) || attempt >= 2) throw error;
+      await sleep(800 * 2 ** attempt + Math.floor(Math.random() * 700));
+    }
+  }
+}
