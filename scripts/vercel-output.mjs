@@ -11,12 +11,15 @@ const html = readFileSync(resolve(dir, 'join.html'), 'utf8');
 const scripts = [...html.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)];
 if (scripts.length !== 1) throw new Error('Expected a single QR script');
 const digest = createHash('sha256').update(scripts[0][1]).digest('base64');
-const policy = "script-src 'sha256-" + digest + "'";
+const policy = "script-src 'sha256-" + digest + "'; worker-src 'self'";
 const csp = 'Content-Security-Policy';
 if (!html.includes('content="' + policy + '"') || !headers[csp].includes("script-src 'self'")) {
   throw new Error('Inconsistent QR script policy');
 }
 
+const shell = readFileSync(resolve(dir, 'index.html'), 'utf8');
+if (!shell.includes(scripts[0][0])) throw new Error('Desktop script does not match QR policy');
+const desktop = { ...headers, [csp]: headers[csp].replace("script-src 'self'", policy) };
 const routes = [
   {
     src: '^/join\\.html$',
@@ -27,7 +30,7 @@ const routes = [
     },
     continue: true,
   },
-  { src: '^/(?!join\\.html$).*$', headers, continue: true },
+  { src: '^/(?!join\\.html$).*$', headers: desktop, continue: true },
   { src: '^/assets/.*$', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' }, continue: true },
   { handle: 'filesystem' },
   { src: '/(.*)', dest: '/index.html' },

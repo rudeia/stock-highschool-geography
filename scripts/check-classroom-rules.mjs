@@ -194,6 +194,7 @@ import { studentEntry, studentUrl } from '../src/lib/studentEntry.js';
   const fresh = pin => new URL(studentUrl(home,pin,home + '/assets/index-test19.js'));
   const first = fresh('001234');
   assert.equal(first.pathname, '/join.html');
+  assert.equal(studentUrl(home, '001234', home + '/', 'abc123'), home + '/join.html?v=abc123#pin=001234');
   assert.equal(first.search, '?v=test19');
   assert.deepEqual(studentEntry(first), { fromQr:true, pin:'001234' });
   assert.equal(first.href.split('#')[0], fresh('998877').href.split('#')[0]);

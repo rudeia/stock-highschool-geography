@@ -33,3 +33,14 @@ if (window.location.pathname === '/join.html') {
     }
   });
 }
+
+// Cache the static teacher/projector document only. The student QR uses
+// normal HTTP caching and does not install a service worker.
+if (import.meta.env.PROD && window.location.pathname === '/' &&
+    !studentEntry(window.location).fromQr && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/classroom-shell.js').then(registration => {
+    registration.active?.postMessage('start-classroom');
+  }).catch(() => {
+    // Storage may be disabled by a school browser. The web app works without it.
+  });
+}

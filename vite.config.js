@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 // A class scans together. Bundle the student screen as a single cacheable
-// response, with no per-room state. Leave the normal desktop entry split.
+// response, with no per-room state. Include teacher art before class starts.
 export default defineConfig({
   plugins: [{
     name: 'classroom-qr-document',
@@ -18,15 +18,18 @@ export default defineConfig({
       const script = read(entry[1]).replace(/\r\n?/g, '\n');
       if (/<\/script|<!--/i.test(script)) throw new Error('Unsafe HTML sequence in QR module');
       const hash = createHash('sha256').update(script).digest('base64');
-      const qr = html.replace(/<link rel="stylesheet"[^>]* href="\/(assets\/[\w.-]+\.css)"[^>]*>/g, (_, file) => {
+      const version = createHash('sha256').update(html).digest('hex').slice(0, 16);
+      const shell = html.replace(/<link rel="stylesheet"[^>]* href="\/(assets\/[\w.-]+\.css)"[^>]*>/g, (_, file) => {
         const css = read(file).replace(/\/(assets\/[\w.-]+\.webp)/g, (_, path) =>
           'data:image/webp;base64,' + readFileSync(resolve(dir, path)).toString('base64'));
         if (/<\/style/i.test(css)) throw new Error('Unexpected style tag in QR stylesheet');
         return '<style>' + css + '</style>';
       }).replace(entry[0], () =>
-        `<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-${hash}'">\n` +
+        `<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-${hash}'; worker-src 'self'">\n` +
+        `<meta name="classroom-version" content="${version}">\n` +
         `<script type="module">${script}</script>`
-      ).replace('<div id="root"></div>', `<div id="root">
+      );
+      const qr = shell.replace('<div id="root"></div>', `<div id="root">
         <main class="auth-screen"><section class="auth-card">
           <h1>학생 입장</h1>
           <p role="status">수업 화면을 불러오고 있어요. 잠시 기다려 주세요.</p>
@@ -37,6 +40,9 @@ export default defineConfig({
         throw new Error('Student entry must render without external scripts, styles or art');
       }
       writeFileSync(resolve(dir, 'join.html'), qr);
+      writeFileSync(resolve(dir, 'index.html'), shell);
+      const worker = readFileSync(new URL('./scripts/classroom-shell.js', import.meta.url), 'utf8');
+      writeFileSync(resolve(dir, 'classroom-shell.js'), worker.replace('__VERSION__', version));
     },
   }],
 });

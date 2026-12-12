@@ -22,7 +22,8 @@ export function classroomDisplayUrl(code = '') {
 
 export function getJoinUrl(roomPin) {
   const origin = typeof window === 'undefined' ? '' : window.location.origin;
-  return studentUrl(origin, roomPin, import.meta.url);
+  const version = typeof document === 'undefined' ? '' : document.querySelector('meta[name="classroom-version"]')?.content;
+  return studentUrl(origin, roomPin, import.meta.url, version);
 }
 
 export async function manageDisplay(roomId, options = {}, signal) {
