@@ -9109,8 +9109,10 @@ export function App() {
       const reuse = signal && sameRoom && signature === previous.signature
         && Date.now() - previous.loadedAt < 35000;
       if (reuse && submitted === previous.submissions.length) return;
+      const market = signal && sameRoom && state.events === previous.eventCount
+        && state.room === previous.bundle.room.updated_at ? previous.bundle : null;
       const [bundle, remoteSubmissions] = await Promise.all([
-        reuse ? previous.bundle : fetchRemoteRoomById(roomId, signal),
+        reuse ? previous.bundle : fetchRemoteRoomById(roomId, signal, market),
         submitted ? fetchRemoteSubmissions(roomId, signal, true) : [],
       ]);
       if (outdated()) return;
@@ -9118,7 +9120,7 @@ export function App() {
       if (!bundle) return;
       if (!reuse) applyRemoteRoomBundle(bundle);
       teacherSnapshot.current = {
-        bundle, submissions: remoteSubmissions, signature, loadedAt: reuse ? previous.loadedAt : Date.now(),
+        bundle, submissions: remoteSubmissions, signature, eventCount: state.events, loadedAt: reuse ? previous.loadedAt : Date.now(),
       };
       setSubmissions(remoteSubmissions);
     } finally {
@@ -9210,7 +9212,7 @@ export function App() {
     function schedule() {
       if (!active || timer !== null) return;
       // Coalesce simultaneous hints and spread a class-wide update over time.
-      const delay = seatSession ? 140 + Math.random() * 610 : 0;
+      const delay = seatSession ? 120 + Math.random() * 1080 : 0;
       timer = window.setTimeout(sync, Math.max(delay, Math.max(lastUpdate + 750, retryAt) - Date.now()));
     }
     const link = connectClassroom(remoteRoomId, seatTeam(remoteRoomId), seatSession ? schedule : null);

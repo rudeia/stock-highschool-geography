@@ -29,6 +29,14 @@ export async function checkSeats({db,fixture,start,close,rpc,teacherRpc,studentR
     const first=await use(ticket);
     assert.equal(first.room.owner_user_id,undefined);
     assert.equal((await use(ticket,'read',{revision:first.revision})).unchanged,true);
+    const hints={market_rev:first.market_rev,team_rev:first.team_rev};
+    const delta=await use(ticket,'read',hints);
+    assert(first.market_rev && delta.reuse_market && !delta.assets && !delta.events && !delta.results);
+    assert.equal(delta.reuse_team,mode==='team');
+    assert.equal(delta.team,null);
+    const uncached=await use(ticket,'read',{market_rev:'other',team_rev:'other'});
+    assert.deepEqual(uncached.assets,first.assets);
+    assert.deepEqual(uncached.team,first.team);
     await assert.rejects(use(ticket,'save',{reflection:[]}),/형식/);
     assert.equal(await anon('classroom_student',randomUUID(),ticket,'read','{}'),null);
     const former=await enter(1,'192846','session-1-legacy-000001').catch(error=>error.message);
@@ -129,7 +137,11 @@ async function fullClass({db,fixture,start,close,rpc,teacherRpc}, mode){
       assert.deepEqual(after.state.round_reflections,before.state.round_reflections);
       console.log('40 returning team seats: other players untouched, prior ticket revoked, portfolio and forecast preserved');
     }
+    const open=await students[0].use('read');
     await close(room,q,{fresh:true});
+    const settled=await students[0].use('read',{market_rev:open.market_rev,team_rev:open.team_rev});
+    assert(!settled.reuse_market && !settled.reuse_team);
+    assert.equal(settled.results.length,q);
     await assert.rejects(students[0].use('save',{round_reflections:{}}),/마감 후/);
   }
   const reports=await Promise.all(students.map(async s=>{

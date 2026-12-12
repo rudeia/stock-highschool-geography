@@ -345,18 +345,19 @@ function withSignal(query, signal) {
   return signal ? query.abortSignal(signal) : query;
 }
 
-async function fetchRoomBundle(query, signal) {
+async function fetchRoomBundle(query, signal, existing) {
   const { data: room, error: roomError } = await withSignal(query.maybeSingle(), signal);
   if (roomError) throw roomError;
   if (!room) return null;
+  if (existing?.room.id !== room.id || existing?.room.updated_at !== room.updated_at) existing = null;
 
   const [assetsResult, eventsResult, playersResult, teamsResult, statesResult, roundResultsResult] = await Promise.all([
-    withSignal(supabase.from('assets').select('*').eq('room_id', room.id).order('name', { ascending: true }), signal),
-    withSignal(supabase.from('round_events').select('*').eq('room_id', room.id).order('created_at', { ascending: true }), signal),
+    existing ? { data: [] } : withSignal(supabase.from('assets').select('*').eq('room_id', room.id).order('name', { ascending: true }), signal),
+    existing ? { data: [] } : withSignal(supabase.from('round_events').select('*').eq('room_id', room.id).order('created_at', { ascending: true }), signal),
     withSignal(supabase.from('players').select(SAFE_PLAYER_COLUMNS).eq('room_id', room.id).order('joined_at', { ascending: true }), signal),
     withSignal(supabase.from('team_accounts').select('*').eq('room_id', room.id).order('team_key', { ascending: true }), signal),
     withSignal(supabase.from('student_states').select(SAFE_STUDENT_STATE_COLUMNS).eq('room_id', room.id).order('updated_at', { ascending: true }), signal),
-    withSignal(supabase.from('room_round_results').select('*').eq('room_id', room.id).order('round', { ascending: true }), signal),
+    existing ? { data: [] } : withSignal(supabase.from('room_round_results').select('*').eq('room_id', room.id).order('round', { ascending: true }), signal),
   ]);
 
   if (assetsResult.error) throw assetsResult.error;
@@ -368,12 +369,12 @@ async function fetchRoomBundle(query, signal) {
 
   return {
     room,
-    assets: assetsResult.data.map(fromAssetRow),
-    events: eventsResult.data.map(fromEventRow),
+    assets: existing?.assets ?? assetsResult.data.map(fromAssetRow),
+    events: existing?.events ?? eventsResult.data.map(fromEventRow),
     players: playersResult.data.map(fromPlayerRow),
     teams: teamsResult.error ? [] : teamsResult.data.map(fromTeamRow),
     studentStates: statesResult.error ? [] : statesResult.data.map(fromStudentStateRow),
-    roundResults: roundResultsResult.error ? [] : roundResultsResult.data.map(fromRoundResultRow),
+    roundResults: existing?.roundResults ?? (roundResultsResult.error ? [] : roundResultsResult.data.map(fromRoundResultRow)),
     submissions: [],
   };
 }
@@ -469,10 +470,10 @@ export async function setRemoteMarketOption(roomId, key, value) {
   notifyClassroom(roomId);
 }
 
-export async function fetchRemoteRoomById(roomId, signal) {
+export async function fetchRemoteRoomById(roomId, signal, existing) {
   if (isSeatRoom(roomId)) return readSeatRoom(roomId, signal);
   if (!supabaseConfigured || !roomId) return null;
-  return fetchRoomBundle(supabase.from('rooms').select('*').eq('id', roomId), signal);
+  return fetchRoomBundle(supabase.from('rooms').select('*').eq('id', roomId), signal, existing);
 }
 
 export async function updateRemoteRoom(roomId, patch, expected = {}) {
@@ -567,15 +568,25 @@ async function seatRequest(room, op, data = {}, signal) {
 }
 
 export async function readSeatRoom(id, signal, checkRevision = false) {
-  const raw = await seatRequest(id, 'read', checkRevision ? { revision: seat.revision } : {}, signal);
+  // Only the current ticket's in-memory snapshot may satisfy a delta.
+  const cached = checkRevision && seat?.snapshot;
+  const raw = await seatRequest(id, 'read', cached ? {
+    revision: cached.revision, market_rev: cached.market, team_rev: cached.team,
+  } : {}, signal);
   if (!raw || raw.unchanged) return raw;
-  if (!signal?.aborted) seat.revision = raw.revision;
-  return {
+  const snapshot = {
     room: raw.room, players: [fromPlayerRow(raw.player)], studentStates: [fromStudentStateRow(raw.state)],
-    teams: raw.team ? [fromTeamRow(raw.team)] : [], assets: (raw.assets || []).map(fromAssetRow),
-    events: (raw.events || []).map(fromEventRow), roundResults: (raw.results || []).map(fromRoundResultRow),
+    teams: raw.reuse_team ? cached.teams : raw.team ? [fromTeamRow(raw.team)] : [],
+    assets: raw.reuse_market ? cached.assets : (raw.assets || []).map(fromAssetRow),
+    events: raw.reuse_market ? cached.events : (raw.events || []).map(fromEventRow),
+    roundResults: raw.reuse_market ? cached.roundResults : (raw.results || []).map(fromRoundResultRow),
     submissions: raw.submission ? [fromSubmissionRow(raw.submission)] : [],
   };
+  if (!signal?.aborted) seat.snapshot = {
+    revision: raw.revision, market: raw.market_rev, team: raw.team_rev,
+    teams: snapshot.teams, assets: snapshot.assets, events: snapshot.events, roundResults: snapshot.roundResults,
+  };
+  return snapshot;
 }
 
 export async function registerRemotePlayer(roomPin, player, passcode, signal) {
@@ -588,7 +599,7 @@ export async function registerRemotePlayer(roomPin, player, passcode, signal) {
   signal?.throwIfAborted();
   if (data?.join_error) throw new Error(data.join_error);
   if (!data?.ticket || !data.player?.room_id) throw new Error('입장 확인에 실패했습니다. 다시 시도하세요.');
-  seat = { id: data.player.room_id, ticket: data.ticket, teamKey: data.player.team_key || '', heartbeat: Date.now(), revision: '' };
+  seat = { id: data.player.room_id, ticket: data.ticket, teamKey: data.player.team_key || '', heartbeat: Date.now(), snapshot: null };
   return fromPlayerRow(data.player);
 }
 
